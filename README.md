@@ -1,10 +1,13 @@
 # Topo Shrinko
 
-Topo Shrinko imports aerial LiDAR, previews contours, and wraps the point cloud
-from above with a continuous surface. Both stages use metric point arrays.
+Topo Shrinko imports aerial LiDAR, previews contours, wraps the point cloud
+from above, and exports the air above the wrap as a watertight STL. The surface
+and volume stages use metre-based coordinates.
 
 The [example data](examples/README.md) includes the test LAZ, its contour
 exports, and the resulting shrink-wrap STL.
+
+![Orthographic view of a small LiDAR surface crop with three raised structures and surrounding terrain](examples/surface-stl-preview.png)
 
 ## Run preprocessing
 
@@ -127,12 +130,44 @@ by the grid spacing and available returns.
 
 | File | Contents |
 | --- | --- |
-| `surface.npz` | One-dimensional `x` and `y` axes and a `z[y, x]` array, all in metres. Axes can be unevenly spaced after side suction. This grid is the input for future volume generation. |
+| `surface.npz` | One-dimensional `x` and `y` axes and a `z[y, x]` array, all in metres. Axes can be unevenly spaced after side suction. This grid is the input for volume generation. |
 | `surface.stl` | Binary STL of the upward-facing surface. Coordinates are in metres relative to `mesh_origin` in the metadata. Each cell is split from lower left to upper right. |
 | `surface.png` | Top-down preview colored by surface elevation. |
 | `surface_metadata.json` | Metric bounds, settings, point and triangle counts, STL origin, solver convergence, and side-pass clearance checks. |
 
-Run both stages' regression tests with:
+### Preview the STL from an angle
+
+```sh
+python lidar_surface.py preview-stl ./aerial_surface/surface.stl \
+  --bounds 390 225 565 440 --output ./aerial_surface/surface-stl-preview.png
+```
+
+The renderer reads the binary STL and draws its triangles with a three-quarter
+orthographic camera. `--bounds` takes `XMIN YMIN XMAX YMAX` in local STL
+metres and selects whole triangles inside that rectangle. Omit it to render a
+small mesh in full. Larger meshes need a crop with at most 100,000 triangles.
+
+## Generate the above-surface volume
+
+```sh
+python lidar_volume.py ./aerial_surface/surface.npz --clearance 10 --output-dir ./aerial_volume
+```
+
+`--clearance 10` places the flat lid 10 metres above the highest point of the
+surface. To specify the overall cuboid height instead, use `--height` in
+metres. Its reference is the lowest point of the surface, so the height must
+exceed the surface's elevation range.
+
+The air volume uses the surface's XY footprint. It is bounded by the wrapped
+surface below, four vertical walls, and the flat lid. The volume uses the
+projected grid distances in the input surface.
+
+| File | Contents |
+| --- | --- |
+| `volume.stl` | Closed, outward-facing binary STL. Coordinates are in metres relative to `mesh_origin`. |
+| `volume_metadata.json` | Lid elevation, clearance, geometry origin, triangle count, and air volume in cubic metres. `volume_m3` uses the full-precision grid. `stl_volume_m3` accounts for the STL's coordinate rounding. |
+
+Run the regression tests with:
 
 ```sh
 python -m unittest discover -s tests -v

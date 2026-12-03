@@ -8,11 +8,15 @@ import json
 from math import sqrt
 from pathlib import Path
 import struct
+import sys
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import LinearSegmentedColormap, Normalize
 from matplotlib.figure import Figure
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 import numpy as np
 from numpy.typing import NDArray
 
@@ -30,6 +34,7 @@ CHUNK_SIZE = 1_000_000
 MAX_ITERATIONS = 1_200
 SOLVER_TOLERANCE = 1e-7
 STL_TRIANGLE = np.dtype([("normal", "<f4", (3,)), ("vertices", "<f4", (3, 3)), ("attribute", "<u2")])
+MAX_PREVIEW_TRIANGLES = 100_000
 
 
 @dataclass
@@ -258,14 +263,15 @@ def _mesh_origin(surface):
     return float(surface.x[0]), float(surface.y[0]), float(surface.z.min())
 
 
-def _stl_coordinates(surface, origin, protect):
-    xs = (surface.x - origin[0]).astype(np.float32)
-    ys = (surface.y - origin[1]).astype(np.float32)
-    local_z = surface.z - origin[2]
+def stl_coordinates(x, y, z, origin, *, protect):
+    """Convert grid coordinates to the shared local float32 STL representation."""
+    xs = (x - origin[0]).astype(np.float32)
+    ys = (y - origin[1]).astype(np.float32)
+    local_z = z - origin[2]
     zs = local_z.astype(np.float32)
     if protect:
         # Float32 STL vertices must not round the footprint inward or the roof downward.
-        for axis, source, offset in ((xs, surface.x, origin[0]), (ys, surface.y, origin[1])):
+        for axis, source, offset in ((xs, x, origin[0]), (ys, y, origin[1])):
             if axis[-1] < source[-1] - offset:
                 axis[-1] = np.nextafter(axis[-1], np.float32(np.inf))
         np.nextafter(zs, np.float32(np.inf), out=zs, where=zs < local_z)
@@ -273,6 +279,19 @@ def _stl_coordinates(surface, origin, protect):
             or np.any(np.diff(xs) <= 0) or np.any(np.diff(ys) <= 0)):
         raise ValueError("This geometry cannot be represented by STL at the requested resolution.")
     return xs, ys, zs
+
+
+def write_stl_facets(stream, vertices):
+    """Write binary STL facets with normals computed from the emitted vertices."""
+    records = np.zeros(len(vertices), dtype=STL_TRIANGLE)
+    records["vertices"] = vertices
+    triangles = records["vertices"].astype(np.float64)
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    length = np.linalg.norm(normals, axis=1)
+    if not np.isfinite(length).all() or np.any(length == 0):
+        raise ValueError("This geometry cannot be represented by STL at the requested resolution.")
+    records["normal"] = normals / length[:, None]
+    stream.write(records.tobytes())
 
 
 def _minimum_clearance(axes, points, origin=(0, 0, 0)):
@@ -293,7 +312,9 @@ def _certify_surface(surface, points):
     """Check both the full-precision grid and the exact coordinates written to STL."""
     grid_clearance = _minimum_clearance((surface.x, surface.y, surface.z), points)
     origin = _mesh_origin(surface)
-    stl_clearance = _minimum_clearance(_stl_coordinates(surface, origin, protect=True), points, origin)
+    stl_clearance = _minimum_clearance(
+        stl_coordinates(surface.x, surface.y, surface.z, origin, protect=True), points, origin,
+    )
     minimum = min(grid_clearance, stl_clearance)
     lift = 0.0
     if minimum < 0:
@@ -302,7 +323,9 @@ def _certify_surface(surface, points):
         surface.z += lift
         grid_clearance = _minimum_clearance((surface.x, surface.y, surface.z), points)
         origin = _mesh_origin(surface)
-        stl_clearance = _minimum_clearance(_stl_coordinates(surface, origin, protect=True), points, origin)
+        stl_clearance = _minimum_clearance(
+            stl_coordinates(surface.x, surface.y, surface.z, origin, protect=True), points, origin,
+        )
     if min(grid_clearance, stl_clearance) < 0:
         raise ValueError("Could not verify non-penetration for every LiDAR point at export precision.")
     return grid_clearance, stl_clearance, lift
@@ -368,13 +391,12 @@ def make_surface(points: FloatArray, *, resolution: int = DEFAULT_RESOLUTION,
 
 def _write_stl(path: Path, surface: Surface, origin: tuple[float, float, float]):
     """Write upward triangles using the lower-left to upper-right diagonal."""
-    xs, ys, zs = _stl_coordinates(surface, origin, protect=surface.side_wrap is not None)
+    xs, ys, zs = stl_coordinates(surface.x, surface.y, surface.z, origin, protect=surface.side_wrap is not None)
     count = 2 * (len(xs) - 1) * (len(ys) - 1)
     with path.open("wb") as stream:
         stream.write(b"Topo Shrinko heightfield | local XYZ in metres".ljust(80, b" "))
         stream.write(struct.pack("<I", count))
-        records = np.zeros(2 * (len(xs) - 1), dtype=STL_TRIANGLE)
-        vertices = records["vertices"]
+        vertices = np.empty((2 * (len(xs) - 1), 3, 3), dtype=np.float32)
         for row in range(len(ys) - 1):
             bottom = np.column_stack((xs, np.full_like(xs, ys[row]), zs[row]))
             top = np.column_stack((xs, np.full_like(xs, ys[row + 1]), zs[row + 1]))
@@ -382,13 +404,7 @@ def _write_stl(path: Path, surface: Surface, origin: tuple[float, float, float])
             vertices[0::2, 1] = bottom[1:]
             vertices[0::2, 2] = vertices[1::2, 1] = top[1:]
             vertices[1::2, 2] = top[:-1]
-            triangles = vertices.astype(np.float64)
-            normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-            length = np.linalg.norm(normals, axis=1)
-            if not np.isfinite(length).all() or np.any(length == 0):
-                raise ValueError("This geometry cannot be represented by STL at the requested resolution.")
-            records["normal"] = normals / length[:, None]
-            stream.write(records.tobytes())
+            write_stl_facets(stream, vertices)
     return count
 
 
@@ -409,6 +425,118 @@ def _write_preview(path: Path, surface: Surface):
     ax.ticklabel_format(useOffset=False)
     figure.colorbar(fill, ax=ax, label="Surface elevation (m)")
     figure.savefig(path, dpi=140)
+
+
+def _preview_facets(path, bounds):
+    with path.open("rb") as stream:
+        stream.seek(80)
+        count_bytes = stream.read(4)
+        if len(count_bytes) != 4:
+            raise ValueError("The preview needs a binary STL export.")
+        count, = struct.unpack("<I", count_bytes)
+        stream.seek(0, 2)
+        if not count or stream.tell() != 84 + count * STL_TRIANGLE.itemsize:
+            raise ValueError("The STL has no triangles or an invalid binary length.")
+
+    facets = np.memmap(path, dtype=STL_TRIANGLE, mode="r", offset=84, shape=(count,))
+    if bounds is None:
+        selected = facets
+    else:
+        vertices = facets["vertices"]
+        xmin, ymin, xmax, ymax = bounds
+        mask = ((vertices[:, :, 0] >= xmin) & (vertices[:, :, 0] <= xmax)
+                & (vertices[:, :, 1] >= ymin) & (vertices[:, :, 1] <= ymax)).all(axis=1)
+        selected = facets[mask]
+    if len(selected) == 0:
+        raise ValueError("The preview bounds contain no complete STL triangles.")
+    if len(selected) > MAX_PREVIEW_TRIANGLES:
+        raise ValueError(f"The preview contains more than {MAX_PREVIEW_TRIANGLES:,} triangles. "
+                         "Use --bounds to select a smaller XY area.")
+    vertices = selected["vertices"].astype(np.float64)
+    if not np.isfinite(vertices).all():
+        raise ValueError("The STL preview contains non-finite coordinates.")
+    return vertices, count
+
+
+def _render_preview(path, triangles):
+    points = triangles.reshape(-1, 3)
+    low, high = points.min(axis=0), points.max(axis=0)
+    extent = high - low
+    if not np.all(extent[:2] > 0):
+        raise ValueError("The STL preview must cover an area in XY.")
+
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    normal_length = np.linalg.norm(normals, axis=1)
+    if np.any(normal_length == 0):
+        raise ValueError("The STL preview contains a degenerate triangle.")
+    light = np.array([0.36, -0.52, 0.77])
+    brightness = 0.64 + 0.36 * np.maximum(normals @ light / (normal_length * np.linalg.norm(light)), 0)
+    cmap = LinearSegmentedColormap.from_list(
+        "topo", ["#24475c", "#3f7e86", "#79aa98", "#cdd2a4", "#f0d4a4", "#fff0cf"],
+    )
+    normalize = Normalize(low[2], high[2])
+    colors = cmap(normalize(triangles[:, :, 2].mean(axis=1)))
+    colors[:, :3] *= brightness[:, None]
+
+    figure = Figure(figsize=(10, 6), facecolor="#f5f7fa")
+    FigureCanvasAgg(figure)
+    ax = figure.add_axes((0.035, 0.077, 0.80, 0.81), projection="3d")
+    ax.set_facecolor("none")
+    ax.set_proj_type("ortho")
+    ax.view_init(elev=32, azim=-58)
+    ax.set_axis_off()
+    ax.add_collection3d(Poly3DCollection(triangles, facecolors=colors, edgecolors="none", antialiaseds=False))
+    padding = max(extent) * 0.035
+    min_limit, max_limit = low - padding, high + padding
+    ax.set_xlim(min_limit[0], max_limit[0])
+    ax.set_ylim(min_limit[1], max_limit[1])
+    ax.set_zlim(min_limit[2], max_limit[2])
+    ax.set_box_aspect(max_limit - min_limit, zoom=1.22)
+    figure.text(0.069, 0.912, "Shrink-wrap surface", color="#182b38", fontsize=22, weight="bold")
+    figure.text(0.07, 0.865, f"Orthographic STL view  ·  {extent[0]:.0f} × {extent[1]:.0f} m",
+                color="#536a7a", fontsize=11)
+    color_ax = figure.add_axes((0.855, 0.31, 0.014, 0.38))
+    color_bar = figure.colorbar(ScalarMappable(norm=normalize, cmap=cmap), cax=color_ax)
+    color_bar.set_label("Height above STL origin (m)", color="#394e5e", fontsize=10)
+    color_bar.ax.tick_params(colors="#536a7a", labelsize=9)
+    color_bar.outline.set_edgecolor("#c2cdd5")
+    figure.savefig(path, dpi=160)
+
+
+def render_stl_preview(input_path: str | Path, output_path: str | Path, *, bounds=None) -> tuple[int, int]:
+    """Render a binary surface STL with an orthographic camera and optional local XY crop."""
+    input_path, output_path = Path(input_path), Path(output_path)
+    if bounds is not None and (len(bounds) != 4 or not np.isfinite(bounds).all()
+                               or bounds[0] >= bounds[2] or bounds[1] >= bounds[3]):
+        raise ValueError("Preview bounds must be finite XMIN YMIN XMAX YMAX in increasing order.")
+    if output_path.suffix.lower() != ".png":
+        raise ValueError("The preview output must have a .png extension.")
+    if output_path.exists() or output_path.is_symlink():
+        raise ValueError(f"Output already exists: {output_path}. Choose a different --output.")
+    triangles, total = _preview_facets(input_path, bounds)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output_path.parent) as staging:
+        result = Path(staging) / "preview.png"
+        _render_preview(result, triangles)
+        result.rename(output_path)
+    return len(triangles), total
+
+
+def _preview_main(argv):
+    parser = argparse.ArgumentParser(prog="lidar_surface.py preview-stl",
+                                     description="Render a surface STL from a three-quarter orthographic viewpoint.")
+    parser.add_argument("input", type=Path, help="Binary surface.stl")
+    parser.add_argument("--output", type=Path, help="PNG path (default: INPUT_preview.png beside the STL)")
+    parser.add_argument("--bounds", type=float, nargs=4, metavar=("XMIN", "YMIN", "XMAX", "YMAX"),
+                        help="Crop window in local STL metres")
+    args = parser.parse_args(argv)
+    output = args.output or args.input.with_name(f"{args.input.stem}_preview.png")
+    try:
+        rendered, total = render_stl_preview(args.input, output, bounds=args.bounds)
+    except (ValueError, OSError, RuntimeError) as exc:
+        parser.exit(1, f"Topo Shrinko: {exc}\n")
+    print(f"Rendered {rendered:,} of {total:,} triangles to {output}.")
+    return 0
 
 
 def generate_surface(input_path: str | Path, output_dir: str | Path, *,
@@ -475,7 +603,11 @@ def _parse_classes(value: str) -> tuple[int, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["preview-stl"]:
+        return _preview_main(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog="Run 'lidar_surface.py preview-stl --help' to render a surface STL.")
     parser.add_argument("input", type=Path, help="Metric points.npz from lidar_preprocess.py")
     parser.add_argument("--output-dir", type=Path, help="Output directory (default: INPUT_surface beside the input)")
     parser.add_argument("--resolution", type=int, default=DEFAULT_RESOLUTION,
