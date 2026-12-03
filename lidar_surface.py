@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from math import sqrt
 from pathlib import Path
@@ -19,9 +19,13 @@ from numpy.typing import NDArray
 
 FloatArray = NDArray[np.float64]
 DEFAULT_RESOLUTION = 256
+MAX_RESOLUTION = 1024
 DEFAULT_TENSION = 1.0
 DEFAULT_STIFFNESS = 0.15
 DEFAULT_STRETCH = 0.02
+DEFAULT_SIDE_SUCTION = 0.75
+SIDE_SLOPE = 0.75
+SIDE_CHUNK_SIZE = 250_000
 CHUNK_SIZE = 1_000_000
 MAX_ITERATIONS = 1_200
 SOLVER_TOLERANCE = 1e-7
@@ -37,13 +41,19 @@ class Surface:
     iterations: int
     residual: float
     converged: bool
+    side_wrap: dict | None = None
 
 
 def _resolution_and_controls(resolution, tension, stiffness, stretch):
-    if not isinstance(resolution, (int, np.integer)) or not 2 <= resolution <= 1024:
-        raise ValueError("Resolution must be an integer from 2 to 1024.")
+    if not isinstance(resolution, (int, np.integer)) or not 2 <= resolution <= MAX_RESOLUTION:
+        raise ValueError(f"Resolution must be an integer from 2 to {MAX_RESOLUTION}.")
     if not all(np.isfinite(value) and value >= 0 for value in (tension, stiffness, stretch)):
         raise ValueError("Tension, stiffness, and stretch must be finite and nonnegative.")
+
+
+def _check_side_suction(strength):
+    if not 0 <= strength <= 1:
+        raise ValueError("Side suction must be between 0 and 1.")
 
 
 def _class_codes(classes):
@@ -65,17 +75,17 @@ def _read_points(path: Path, classes: tuple[int, ...] | None):
         if raw_points.ndim != 2 or raw_points.shape[1] != 3 or raw_points.dtype.kind not in "iuf":
             raise ValueError("The 'points' array must contain real XYZ coordinates with shape (N, 3).")
         points = raw_points.astype(np.float64, copy=False)
-        count = len(points)
+        selected = points
         if classes is not None:
             if "classification" not in archive:
                 raise ValueError("This point cloud has no LAS classification array. Omit --classes.")
             classification = archive["classification"]
-            if classification.shape != (count,) or classification.dtype.kind not in "iu":
+            if classification.shape != (len(points),) or classification.dtype.kind not in "iu":
                 raise ValueError("The classification array must contain one integer LAS code per point.")
-            points = points[np.isin(classification, classes)]
-            if not len(points):
+            selected = points[np.isin(classification, classes)]
+            if not len(selected):
                 raise ValueError("No points matched --classes.")
-        return points, count
+        return selected, points
 
 
 def _contact_floor(points, x, y, min_elevation):
@@ -143,17 +153,13 @@ def _drape(floor, tension, stiffness, stretch, weight_x, weight_y):
     return height, MAX_ITERATIONS, residual, False
 
 
-def make_surface(points: FloatArray, *, resolution: int = DEFAULT_RESOLUTION,
-                 tension: float = DEFAULT_TENSION, stiffness: float = DEFAULT_STIFFNESS,
-                 stretch: float = DEFAULT_STRETCH) -> Surface:
-    """Wrap finite XYZ points in metres from above and return a regular heightfield."""
+def _top_wrap(points, resolution, tension, stiffness, stretch, xy_bounds=None):
     _resolution_and_controls(resolution, tension, stiffness, stretch)
-    points = np.asarray(points, dtype=np.float64)
-    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 3:
-        raise ValueError("The surface needs at least three XYZ points.")
     low, high = points.min(axis=0), points.max(axis=0)
     if not np.isfinite(low).all() or not np.isfinite(high).all():
         raise ValueError("The point cloud contains non-finite XYZ coordinates.")
+    if xy_bounds is not None:
+        low[:2], high[:2] = xy_bounds
     span = high - low
     if not np.isfinite(span).all() or np.any(span[:2] <= 0):
         raise ValueError("The surface needs finite bounds with points spread across both X and Y.")
@@ -176,11 +182,193 @@ def make_surface(points: FloatArray, *, resolution: int = DEFAULT_RESOLUTION,
     return Surface(x, y, z, occupied, iterations, residual, converged)
 
 
+def _refine_axis(axis, scores, strength):
+    candidates = np.flatnonzero(scores >= SIDE_SLOPE)
+    slots = min(MAX_RESOLUTION - len(axis), int(np.ceil(strength * (len(axis) - 1) / 3)))
+    if not slots or not len(candidates):
+        return axis
+    selected = candidates[np.argsort(-scores[candidates], kind="stable")[:slots]]
+    mids = axis[selected] + np.diff(axis)[selected] / 2
+    return np.sort(np.concatenate((axis, mids[(mids > axis[selected]) & (mids < axis[selected + 1])])))
+
+
+def _side_slopes(x, y, z):
+    return np.abs(np.diff(z, axis=1)) / np.diff(x), np.abs(np.diff(z, axis=0)) / np.diff(y)[:, None]
+
+
+def _triangle_contacts(x, y, xy):
+    """The LL→UR split gives one vertex of each (row + column) % 3 color."""
+    px, py = xy.T
+    col = np.clip(np.searchsorted(x, px, side="right") - 1, 0, len(x) - 2)
+    row = np.clip(np.searchsorted(y, py, side="right") - 1, 0, len(y) - 2)
+    tx = (px - x[col]) / (x[col + 1] - x[col])
+    ty = (py - y[row]) / (y[row + 1] - y[row])
+    ll = row * len(x) + col
+    nodes = (ll, ll + np.where(tx >= ty, 1, len(x)), ll + len(x) + 1)
+    weights = (1 - np.maximum(tx, ty), np.abs(tx - ty), np.minimum(tx, ty))
+    return nodes, weights, (row + col) % 3
+
+
+def _triangle_height(z, nodes, weights):
+    a, b, c = nodes
+    wa, wb, wc = weights
+    return z[a] * wa + z[b] * wb + z[c] * wc
+
+
+def _tighten_vertices(x, y, z, points, strength):
+    """Lower the steep-side shoulders, limiting each move by exact return heights."""
+    sx, sy = _side_slopes(x, y, z)
+    pressure = np.zeros_like(z)
+    for view, slope in ((pressure[:, :-1], sx), (pressure[:, 1:], sx),
+                        (pressure[:-1], sy), (pressure[1:], sy)):
+        np.maximum(view, slope, out=view)
+    pressure = np.clip(pressure / SIDE_SLOPE, 0, 1)
+
+    # Nearby observations set the pull targets; every observation is a collision constraint.
+    target = np.full(z.shape, -np.inf)
+    mid_x, mid_y = x[:-1] + np.diff(x) / 2, y[:-1] + np.diff(y) / 2
+    for start in range(0, len(points), SIDE_CHUNK_SIZE):
+        px, py, pz = points[start:start + SIDE_CHUNK_SIZE].T
+        np.maximum.at(target, (np.searchsorted(mid_y, py), np.searchsorted(mid_x, px)), pz)
+    target = np.where(np.isfinite(target), np.minimum(z, target), z)
+    goals = (z - strength * pressure * (z - target)).ravel()
+    height = z.ravel().copy()
+    rows, cols = np.ogrid[:len(y), :len(x)]
+    colors = ((rows + cols) % 3).ravel()
+    # Reverse the second sweep to reduce dependence on which vertex moves first.
+    for color in (0, 1, 2, 2, 1, 0):
+        drop = np.maximum(height - goals, 0)
+        active = colors == color
+        if not np.any(drop[active]):
+            continue
+        for start in range(0, len(points), SIDE_CHUNK_SIZE):
+            chunk = points[start:start + SIDE_CHUNK_SIZE]
+            nodes, weights, first_color = _triangle_contacts(x, y, chunk[:, :2])
+            index = (color - first_color) % 3
+            vertex = np.choose(index, nodes)
+            weight = np.choose(index, weights)
+            slack = np.maximum(_triangle_height(height, nodes, weights) - chunk[:, 2], 0)
+            blocked = weight * drop[vertex] > slack
+            np.minimum.at(drop, vertex[blocked], slack[blocked] / weight[blocked])
+        height[active] -= drop[active]
+    return height.reshape(z.shape)
+
+
+def _mesh_origin(surface):
+    return float(surface.x[0]), float(surface.y[0]), float(surface.z.min())
+
+
+def _stl_coordinates(surface, origin, protect):
+    xs = (surface.x - origin[0]).astype(np.float32)
+    ys = (surface.y - origin[1]).astype(np.float32)
+    local_z = surface.z - origin[2]
+    zs = local_z.astype(np.float32)
+    if protect:
+        # Float32 STL vertices must not round the footprint inward or the roof downward.
+        for axis, source, offset in ((xs, surface.x, origin[0]), (ys, surface.y, origin[1])):
+            if axis[-1] < source[-1] - offset:
+                axis[-1] = np.nextafter(axis[-1], np.float32(np.inf))
+        np.nextafter(zs, np.float32(np.inf), out=zs, where=zs < local_z)
+    if (not all(np.isfinite(a).all() for a in (xs, ys, zs))
+            or np.any(np.diff(xs) <= 0) or np.any(np.diff(ys) <= 0)):
+        raise ValueError("This geometry cannot be represented by STL at the requested resolution.")
+    return xs, ys, zs
+
+
+def _minimum_clearance(axes, points, origin=(0, 0, 0)):
+    x, y, grid = axes
+    z = grid.ravel()
+    clearance = np.inf
+    for start in range(0, len(points), SIDE_CHUNK_SIZE):
+        chunk = points[start:start + SIDE_CHUNK_SIZE] - origin
+        if (np.any(chunk[:, :2].min(axis=0) < [x[0], y[0]])
+                or np.any(chunk[:, :2].max(axis=0) > [x[-1], y[-1]])):
+            raise ValueError("The mesh does not contain the full LiDAR footprint.")
+        nodes, weights, _ = _triangle_contacts(x, y, chunk[:, :2])
+        clearance = min(clearance, float(np.min(_triangle_height(z, nodes, weights) - chunk[:, 2])))
+    return clearance
+
+
+def _certify_surface(surface, points):
+    """Check both the full-precision grid and the exact coordinates written to STL."""
+    grid_clearance = _minimum_clearance((surface.x, surface.y, surface.z), points)
+    origin = _mesh_origin(surface)
+    stl_clearance = _minimum_clearance(_stl_coordinates(surface, origin, protect=True), points, origin)
+    minimum = min(grid_clearance, stl_clearance)
+    lift = 0.0
+    if minimum < 0:
+        # A uniform lift corrects float rounding without changing the side shape.
+        lift = -minimum + 32 * np.spacing(max(1.0, float(np.max(np.abs(surface.z)))))
+        surface.z += lift
+        grid_clearance = _minimum_clearance((surface.x, surface.y, surface.z), points)
+        origin = _mesh_origin(surface)
+        stl_clearance = _minimum_clearance(_stl_coordinates(surface, origin, protect=True), points, origin)
+    if min(grid_clearance, stl_clearance) < 0:
+        raise ValueError("Could not verify non-penetration for every LiDAR point at export precision.")
+    return grid_clearance, stl_clearance, lift
+
+
+def _side_wrap(surface, points, strength, all_used_in_top):
+    initial = surface.z
+    x, y = surface.x, surface.y
+    occupied = surface.occupied_cells
+    min_elevation = float(points[:, 2].min())
+    if not all_used_in_top:
+        floor, occupied = _contact_floor(points, x, y, min_elevation)
+        initial = np.maximum(initial, floor)
+    sx, sy = _side_slopes(x, y, initial)
+    refined_x = _refine_axis(x, sx.max(axis=0), strength)
+    refined_y = _refine_axis(y, sy.max(axis=1), strength)
+    extra = len(refined_x) - len(x), len(refined_y) - len(y)
+    if any(extra):
+        # Resample the drape on the refined grid and restore the conservative floor.
+        interpolated_x = np.array([np.interp(refined_x, x, row) for row in initial])
+        initial = np.array([np.interp(refined_y, y, col) for col in interpolated_x.T]).T
+        x, y = refined_x, refined_y
+        floor, occupied = _contact_floor(points, x, y, min_elevation)
+        initial = np.maximum(initial, floor)
+    wrapped = _tighten_vertices(x, y, initial, points, strength)
+    surface = replace(surface, x=x, y=y, z=wrapped, occupied_cells=occupied)
+    lowered = int(np.count_nonzero(wrapped < initial))
+    grid_clearance, stl_clearance, lift = _certify_surface(surface, points)
+    surface.side_wrap = {
+        "point_count": len(points),
+        "lowered_vertices": lowered,
+        "added_nodes": {"x": extra[0], "y": extra[1]},
+        "minimum_clearance_m": grid_clearance,
+        "stl_minimum_clearance_m": stl_clearance,
+        "rounding_lift_m": lift,
+    }
+    return surface
+
+
+def make_surface(points: FloatArray, *, resolution: int = DEFAULT_RESOLUTION,
+                 tension: float = DEFAULT_TENSION, stiffness: float = DEFAULT_STIFFNESS,
+                 stretch: float = DEFAULT_STRETCH, side_suction: float = DEFAULT_SIDE_SUCTION,
+                 contact_points: FloatArray | None = None) -> Surface:
+    """Drape the point cloud, then tighten the sides with all raw returns as contacts."""
+    _check_side_suction(side_suction)
+    points = np.asarray(points, dtype=np.float64)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 3:
+        raise ValueError("The surface needs at least three XYZ points.")
+    xy_bounds = None
+    all_used_in_top = contact_points is None or contact_points is points
+    raw = points if all_used_in_top else np.asarray(contact_points, dtype=np.float64)
+    if side_suction and not all_used_in_top:
+        if raw.ndim != 2 or raw.shape[1] != 3 or len(raw) < 3 or not np.isfinite(raw).all():
+            raise ValueError("Side suction needs finite raw XYZ coordinates with shape (N, 3).")
+        xy_bounds = raw[:, :2].min(axis=0), raw[:, :2].max(axis=0)
+        if np.any(points[:, :2].min(axis=0) < xy_bounds[0]) or np.any(points[:, :2].max(axis=0) > xy_bounds[1]):
+            raise ValueError("Drape points must be within the raw point cloud footprint.")
+    surface = _top_wrap(points, resolution, tension, stiffness, stretch, xy_bounds)
+    if side_suction:
+        surface = _side_wrap(surface, raw, side_suction, all_used_in_top)
+    return surface
+
+
 def _write_stl(path: Path, surface: Surface, origin: tuple[float, float, float]):
     """Write upward triangles using the lower-left to upper-right diagonal."""
-    xs = surface.x - origin[0]
-    ys = surface.y - origin[1]
-    zs = surface.z - origin[2]
+    xs, ys, zs = _stl_coordinates(surface, origin, protect=surface.side_wrap is not None)
     count = 2 * (len(xs) - 1) * (len(ys) - 1)
     with path.open("wb") as stream:
         stream.write(b"Topo Shrinko heightfield | local XYZ in metres".ljust(80, b" "))
@@ -211,8 +399,11 @@ def _write_preview(path: Path, surface: Surface):
     x0, x1, y0, y1 = surface.x[0], surface.x[-1], surface.y[0], surface.y[-1]
     dx = (x1 - x0) / (len(surface.x) - 1)
     dy = (y1 - y0) / (len(surface.y) - 1)
-    fill = ax.imshow(surface.z, origin="lower", cmap="terrain", interpolation="bilinear",
-                     extent=(x0 - dx / 2, x1 + dx / 2, y0 - dy / 2, y1 + dy / 2))
+    if surface.side_wrap and any(surface.side_wrap["added_nodes"].values()):
+        fill = ax.pcolormesh(surface.x, surface.y, surface.z, cmap="terrain", shading="nearest")
+    else:
+        fill = ax.imshow(surface.z, origin="lower", cmap="terrain", interpolation="bilinear",
+                         extent=(x0 - dx / 2, x1 + dx / 2, y0 - dy / 2, y1 + dy / 2))
     ax.set(title="Topo Shrinko · Shrink-wrap surface", xlabel="X (m)", ylabel="Y (m)",
            xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
     ax.ticklabel_format(useOffset=False)
@@ -223,9 +414,10 @@ def _write_preview(path: Path, surface: Surface):
 def generate_surface(input_path: str | Path, output_dir: str | Path, *,
                      resolution: int = DEFAULT_RESOLUTION, tension: float = DEFAULT_TENSION,
                      stiffness: float = DEFAULT_STIFFNESS, stretch: float = DEFAULT_STRETCH,
-                     classes: tuple[int, ...] | None = None) -> dict:
+                     classes: tuple[int, ...] | None = None, side_suction: float = DEFAULT_SIDE_SUCTION) -> dict:
     """Generate a surface from points.npz and return its JSON metadata."""
     _resolution_and_controls(resolution, tension, stiffness, stretch)
+    _check_side_suction(side_suction)
     classes = _class_codes(classes)
     input_path, output_dir = Path(input_path), Path(output_dir)
     if input_path.suffix.lower() != ".npz":
@@ -236,14 +428,15 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
-    points, total = _read_points(input_path, classes)
-    surface = make_surface(points, resolution=resolution, tension=tension, stiffness=stiffness, stretch=stretch)
-    origin = (float(surface.x[0]), float(surface.y[0]), float(surface.z.min()))
+    points, raw = _read_points(input_path, classes)
+    surface = make_surface(points, resolution=resolution, tension=tension, stiffness=stiffness, stretch=stretch,
+                           side_suction=side_suction, contact_points=raw)
+    origin = _mesh_origin(surface)
     metadata = {
         "schema_version": 1,
         "input": input_path.name,
-        "input_point_count": total,
-        "point_count": len(points),
+        "input_point_count": len(raw),
+        "point_count": len(raw) if side_suction else len(points),
         "classes": classes,
         "units": {"x": "m", "y": "m", "z": "m"},
         "mesh_origin": origin,
@@ -256,7 +449,11 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
         "solver": {"converged": surface.converged, "iterations": surface.iterations,
                    "normalized_residual": surface.residual, "tolerance": SOLVER_TOLERANCE},
     }
-    del points
+    if surface.side_wrap is not None:
+        metadata["parameters"]["side_suction"] = float(side_suction)
+        metadata["side_wrap"] = surface.side_wrap
+        metadata["drape_point_count"] = len(points)
+    del points, raw
     output_dir.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output_dir) as temporary:
         stage = Path(temporary)
@@ -282,19 +479,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("input", type=Path, help="Metric points.npz from lidar_preprocess.py")
     parser.add_argument("--output-dir", type=Path, help="Output directory (default: INPUT_surface beside the input)")
     parser.add_argument("--resolution", type=int, default=DEFAULT_RESOLUTION,
-                        help=f"Mesh nodes per axis, 2–1024 (default: {DEFAULT_RESOLUTION})")
+                        help=f"Initial mesh nodes per axis, 2–{MAX_RESOLUTION} (default: {DEFAULT_RESOLUTION})")
     parser.add_argument("--tension", type=float, default=DEFAULT_TENSION,
                         help=f"Resistance to slope (default: {DEFAULT_TENSION})")
     parser.add_argument("--stiffness", type=float, default=DEFAULT_STIFFNESS,
                         help=f"Resistance to sharp bends (default: {DEFAULT_STIFFNESS})")
     parser.add_argument("--stretch", type=float, default=DEFAULT_STRETCH,
                         help=f"Downward pull between returns (default: {DEFAULT_STRETCH})")
-    parser.add_argument("--classes", type=_parse_classes, help="Optional comma-separated LAS classes, e.g. 2,5")
+    parser.add_argument("--side-suction", type=float, default=DEFAULT_SIDE_SUCTION,
+                        help=f"Side tightening strength, 0 to disable, 1 for full pull (default: {DEFAULT_SIDE_SUCTION})")
+    parser.add_argument("--classes", type=_parse_classes, help="LAS classes for the top drape, e.g. 2,5")
     args = parser.parse_args(argv)
     output = args.output_dir or args.input.with_name(f"{args.input.stem}_surface")
     try:
         metadata = generate_surface(args.input, output, resolution=args.resolution, tension=args.tension,
-                                    stiffness=args.stiffness, stretch=args.stretch, classes=args.classes)
+                                    stiffness=args.stiffness, stretch=args.stretch, classes=args.classes,
+                                    side_suction=args.side_suction)
     except (ValueError, OSError, EOFError, RuntimeError, BadZipFile) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Wrapped {metadata['point_count']:,} points in {metadata['triangle_count']:,} triangles at {output}.")

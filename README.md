@@ -100,30 +100,37 @@ saved array with `numpy.load("aerial_preview/points.npz")["points"]`.
 python lidar_surface.py ./aerial_preview/points.npz --output-dir ./aerial_surface
 ```
 
-The sheet starts at the highest selected return. Downward pull settles it
-against the points while smoothing spreads sharp changes into nearby cells.
-Each occupied cell keeps both of its triangles at or above its highest return.
-The mesh fills the rectangular XY bounds, including unsampled areas, and has
-an open outer edge. It represents one height for each XY location.
+The first pass drapes a sheet from above. The second pass adds grid nodes
+across steep edges and pulls the raised shoulders toward nearby lower returns.
+Each move is limited by the exact heights of the triangles at every input
+point. The program checks all returns again against the saved grid and against
+the STL's rounded vertices before exporting. When a class filter is used, only
+the top drape follows the filter. Side suction still respects all returns.
+
+The mesh fills the rectangular XY bounds and has an open outer edge. It
+represents one height for each XY location. Multiple returns at the same XY
+stay below the top face. Overhangs and undercuts cannot be reproduced by this
+heightfield.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `--resolution` | `256` | Grid nodes per axis (2–1024). Higher values capture narrower features and create more triangles. |
+| `--resolution` | `256` | Initial grid nodes per axis (2–1024). Side suction can add nodes near steep features, up to 1024 on either axis. |
 | `--tension` | `1` | Resists changes in height between neighboring nodes. |
 | `--stiffness` | `0.15` | Resists sharp bends. |
 | `--stretch` | `0.02` | Pulls the sheet down into gaps. Zero leaves it flat at the highest return. |
-| `--classes` | All returns | Limits the points used to specified LAS codes, such as `2` for ground or `2,5,6` for ground, high vegetation, and buildings. |
+| `--side-suction` | `0.75` | Side tightening strength from 0 to 1. Use 0 to run just the original top drape. |
+| `--classes` | All returns | Guides the top drape with selected LAS codes, such as `2` for ground. With side suction enabled, excluded returns still constrain the final surface. |
 
 Tension, stiffness, and stretch are nonnegative relative weights. For a stable
-comparison between settings, keep the resolution fixed. High returns affect
-their whole grid cell, so larger cells can broaden narrow peaks.
+comparison between settings, keep the resolution fixed. Fine sides are limited
+by the grid spacing and available returns.
 
 | File | Contents |
 | --- | --- |
-| `surface.npz` | One-dimensional `x` and `y` axes and a `z[y, x]` array, all in metres. This grid is the input for future volume generation. |
+| `surface.npz` | One-dimensional `x` and `y` axes and a `z[y, x]` array, all in metres. Axes can be unevenly spaced after side suction. This grid is the input for future volume generation. |
 | `surface.stl` | Binary STL of the upward-facing surface. Coordinates are in metres relative to `mesh_origin` in the metadata. Each cell is split from lower left to upper right. |
 | `surface.png` | Top-down preview colored by surface elevation. |
-| `surface_metadata.json` | Metric bounds, settings, point and triangle counts, STL origin, and solver convergence. |
+| `surface_metadata.json` | Metric bounds, settings, point and triangle counts, STL origin, solver convergence, and side-pass clearance checks. |
 
 Run both stages' regression tests with:
 
