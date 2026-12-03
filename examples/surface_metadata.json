@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "input": "points.npz",
+  "input_point_count": 5026219,
+  "point_count": 5026219,
+  "classes": null,
+  "units": {
+    "x": "m",
+    "y": "m",
+    "z": "m"
+  },
+  "mesh_origin": [
+    -13156636.15,
+    3997124.2800000003,
+    1.52
+  ],
+  "mesh_boundary": "open perimeter",
+  "mesh_diagonal": "lower-left to upper-right",
+  "bounds": {
+    "min": [
+      -13156636.15,
+      3997124.2800000003,
+      1.52
+    ],
+    "max": [
+      -13155808.120000001,
+      3997800.52,
+      134.54
+    ]
+  },
+  "occupied_cells": 64993,
+  "parameters": {
+    "resolution": 256,
+    "tension": 1.0,
+    "stiffness": 0.15,
+    "stretch": 0.02
+  },
+  "solver": {
+    "converged": true,
+    "iterations": 1150,
+    "normalized_residual": 8.021239605859876e-08,
+    "tolerance": 1e-07
+  },
+  "triangle_count": 130050
+}

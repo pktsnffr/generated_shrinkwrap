@@ -1,7 +1,10 @@
 # Topo Shrinko
 
-The first stage imports aerial LiDAR and produces a topographic contour preview.
-It also saves the full point cloud in metres for the surface generation stage.
+Topo Shrinko imports aerial LiDAR, previews contours, and wraps the point cloud
+from above with a continuous surface. Both stages use metric point arrays.
+
+The [example data](examples/README.md) includes the test LAZ, its contour
+exports, and the resulting shrink-wrap STL.
 
 ## Run preprocessing
 
@@ -89,10 +92,40 @@ and roofs. Flat scans produce a color preview with no isolines. The point array
 preserves the full resolution of the usable input.
 
 Python callers can import `load_scan` and access the array directly, or reload a
-saved array with `numpy.load("aerial_preview/points.npz")["points"]`. Surface
-generation and STL export are future stages.
+saved array with `numpy.load("aerial_preview/points.npz")["points"]`.
 
-Run the preprocessing regression tests with:
+## Generate the shrink-wrap surface
+
+```sh
+python lidar_surface.py ./aerial_preview/points.npz --output-dir ./aerial_surface
+```
+
+The sheet starts at the highest selected return. Downward pull settles it
+against the points while smoothing spreads sharp changes into nearby cells.
+Each occupied cell keeps both of its triangles at or above its highest return.
+The mesh fills the rectangular XY bounds, including unsampled areas, and has
+an open outer edge. It represents one height for each XY location.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--resolution` | `256` | Grid nodes per axis (2–1024). Higher values capture narrower features and create more triangles. |
+| `--tension` | `1` | Resists changes in height between neighboring nodes. |
+| `--stiffness` | `0.15` | Resists sharp bends. |
+| `--stretch` | `0.02` | Pulls the sheet down into gaps. Zero leaves it flat at the highest return. |
+| `--classes` | All returns | Limits the points used to specified LAS codes, such as `2` for ground or `2,5,6` for ground, high vegetation, and buildings. |
+
+Tension, stiffness, and stretch are nonnegative relative weights. For a stable
+comparison between settings, keep the resolution fixed. High returns affect
+their whole grid cell, so larger cells can broaden narrow peaks.
+
+| File | Contents |
+| --- | --- |
+| `surface.npz` | One-dimensional `x` and `y` axes and a `z[y, x]` array, all in metres. This grid is the input for future volume generation. |
+| `surface.stl` | Binary STL of the upward-facing surface. Coordinates are in metres relative to `mesh_origin` in the metadata. Each cell is split from lower left to upper right. |
+| `surface.png` | Top-down preview colored by surface elevation. |
+| `surface_metadata.json` | Metric bounds, settings, point and triangle counts, STL origin, and solver convergence. |
+
+Run both stages' regression tests with:
 
 ```sh
 python -m unittest discover -s tests -v
