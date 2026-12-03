@@ -30,7 +30,8 @@ import shapefile
 XYZ = NDArray[np.float64]
 CHUNK_SIZE = 1_000_000
 DEFAULT_GRID_SIZE = 256
-Z_UNITS = {"m": ("metre", 1.0), "ft": ("foot", 0.3048), "us-ft": ("US survey foot", 1200 / 3937)}
+LENGTH_UNITS = {"m": ("metre", 1.0), "ft": ("foot", 0.3048), "us-ft": ("US survey foot", 1200 / 3937)}
+CONTOUR_UNITS = ("native", *LENGTH_UNITS)
 LAS_ATTRIBUTES = ("classification", "return_number", "number_of_returns")
 ELEVATION_FIELDS = (
     "elevation", "elev", "z", "elevation_m", "elev_m", "elevation_ft", "elev_ft",
@@ -50,6 +51,7 @@ class Scan:
     attributes: dict[str, NDArray] = field(default_factory=dict)
     xml_metadata: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    local_xy_unit: str | None = None
 
 
 @dataclass
@@ -60,6 +62,21 @@ class Preview:
     levels: XYZ
     lines: list[tuple[float, XYZ]]
     grid_size: int
+
+
+@dataclass
+class ContourUnits:
+    x: str
+    y: str
+    z: str
+    metres_per_z: float = 1.0
+    metres_per_xy: float = 1.0
+    transform: Transformer | None = None
+
+    def xy(self, x: XYZ, y: XYZ) -> tuple[XYZ, XYZ]:
+        if self.transform is not None:
+            return self.transform.transform(x, y, errcheck=True)
+        return x / self.metres_per_xy, y / self.metres_per_xy
 
 
 def _source(name, kind, point_count, metadata):
@@ -320,7 +337,7 @@ def _geotiff_height_unit(records):
 
 def _normalize_z(points, crs, override, metadata, name, warnings, records=()):
     if override is not None:
-        unit, factor = Z_UNITS[override]
+        unit, factor = LENGTH_UNITS[override]
         origin = "override"
     else:
         axis = _height_axis(crs) if crs else None
@@ -331,15 +348,22 @@ def _normalize_z(points, crs, override, metadata, name, warnings, records=()):
             unit, factor = geotiff_unit
             origin = "geotiff"
         else:
-            unit, factor = Z_UNITS["m"]
+            unit, factor = LENGTH_UNITS["m"]
             origin = "assumed"
-            warnings.append(f"{name} has no declared elevation unit. Assuming metres. Use --z-unit to specify it.")
+            warnings.append(
+                f"{name} has no declared elevation unit. Assuming metres for metric conversion. "
+                "Use --z-unit to specify it."
+            )
     if not np.isfinite(factor) or factor <= 0:
         raise ValueError(f"Invalid elevation unit for {name}. Supply --z-unit.")
     if factor != 1:
         points[:, 2] *= factor
-    symbol = next((key for key, (_, value) in Z_UNITS.items() if isclose(value, factor, rel_tol=1e-12)), unit)
-    metadata.update(source_z_unit=symbol, source_z_unit_name=unit, z_to_meters=factor, z_unit_source=origin)
+    metadata.update(source_z_unit=_unit_symbol(unit, factor), source_z_unit_name=unit,
+                    z_to_meters=factor, z_unit_source=origin)
+
+
+def _unit_symbol(name, factor):
+    return next((key for key, (_, value) in LENGTH_UNITS.items() if isclose(value, factor, rel_tol=1e-12)), name)
 
 
 def _metric_crs(crs, points):
@@ -427,11 +451,14 @@ def _read_zip(path: Path, elevation_field: str | None, source_crs: CRS | None, z
 
 
 def load_scan(path: str | Path, elevation_field: str | None = None, *,
-              source_crs: str | CRS | None = None, z_unit: str | None = None) -> Scan:
+              source_crs: str | CRS | None = None, z_unit: str | None = None,
+              xy_unit: str | None = None) -> Scan:
     """Read an elevation file into a float64 (N, 3) array of XYZ metres."""
     path = Path(path)
-    if z_unit is not None and z_unit not in Z_UNITS:
+    if z_unit is not None and z_unit not in LENGTH_UNITS:
         raise ValueError("Choose a Z unit of m, ft, or us-ft.")
+    if xy_unit is not None and xy_unit not in LENGTH_UNITS:
+        raise ValueError("Choose an XY unit of m, ft, or us-ft.")
     fallback = CRS.from_user_input(source_crs) if source_crs is not None else None
     suffix = path.suffix.lower()
     if suffix in {".laz", ".las"}:
@@ -440,8 +467,16 @@ def load_scan(path: str | Path, elevation_field: str | None = None, *,
         scan = _read_zip(path, elevation_field, fallback, z_unit)
     else:
         raise ValueError("Choose a .laz, .las, or .zip input file.")
-    if not scan.crs:
-        scan.warnings.append("No horizontal CRS was provided. Assuming native XY metres. Use --source-crs to assign a CRS.")
+    if xy_unit is not None:
+        if scan.crs is not None:
+            raise ValueError("--xy-unit applies only to inputs without a horizontal CRS.")
+        scan.points[:, :2] *= LENGTH_UNITS[xy_unit][1]
+        scan.local_xy_unit = xy_unit
+    elif scan.crs is None:
+        scan.warnings.append(
+            "No horizontal CRS was provided. Assuming XY metres for metric conversion. "
+            "Use --source-crs or --xy-unit to specify the input coordinates."
+        )
     return scan
 
 
@@ -500,44 +535,90 @@ def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: i
     return Preview(x, y, z, levels, lines, grid_size)
 
 
-def _contour_geojson(preview, crs):
+def _contour_units(scan: Scan, mode: str) -> ContourUnits:
+    if mode != "native":
+        _, factor = LENGTH_UNITS[mode]
+        return ContourUnits(mode, mode, mode, metres_per_z=factor, metres_per_xy=factor)
+
+    sources = [source["metadata"] for source in scan.sources if source["point_count"]]
+    z_units = [
+        ("source" if source["z_unit_source"] == "assumed" else source["source_z_unit"], source["z_to_meters"])
+        for source in sources
+    ]
+    z_unit, z_factor = z_units[0]
+    if any(unit != z_unit or not isclose(factor, z_factor, rel_tol=1e-12) for unit, factor in z_units[1:]):
+        z_unit, z_factor = "m", 1.0
+        scan.warnings.append("Input layers use different elevation units. Using metres for contour elevations.")
+
+    if scan.crs is None:
+        xy_unit = scan.local_xy_unit or "source"
+        xy_factor = LENGTH_UNITS[scan.local_xy_unit][1] if scan.local_xy_unit else 1.0
+        return ContourUnits(xy_unit, xy_unit, z_unit, metres_per_z=z_factor, metres_per_xy=xy_factor)
+
+    horizontals = [_horizontal(CRS.from_wkt(source["source_crs_wkt"])) for source in sources]
+    native = horizontals[0]
+    if not all(native.equals(other, ignore_axis_order=True) for other in horizontals[1:]):
+        scan.warnings.append("Input layers use different horizontal CRSs. Using metres for the preview axes.")
+        return ContourUnits("m", "m", z_unit, metres_per_z=z_factor)
+
+    x_axis, y_axis = native.axis_info
+    if x_axis.direction in ("north", "south") and y_axis.direction in ("east", "west"):
+        x_axis, y_axis = y_axis, x_axis
+    symbols = [
+        _unit_symbol(axis.unit_name, axis.unit_conversion_factor) if native.is_projected else axis.unit_name
+        for axis in (x_axis, y_axis)
+    ]
+    transform = None
+    if not scan.crs.equals(native, ignore_axis_order=True):
+        transform = Transformer.from_crs(scan.crs, native, always_xy=True)
+    return ContourUnits(*symbols, z_unit, metres_per_z=z_factor, transform=transform)
+
+
+def _contour_geojson(preview, crs, units: ContourUnits):
     transform = Transformer.from_crs(_horizontal(crs), 4326, always_xy=True) if crs else None
     features = []
     for level, line in preview.lines:
-        if transform:
-            x, y = transform.transform(line[:, 0], line[:, 1], errcheck=True)
-            line = np.column_stack((x, y))
+        if transform is not None:
+            xy = transform.transform(line[:, 0], line[:, 1], errcheck=True)
+        else:
+            xy = units.xy(line[:, 0], line[:, 1])
         features.append({
             "type": "Feature",
-            "properties": {"elevation": level, "elevation_unit": "m"},
-            "geometry": {"type": "LineString", "coordinates": line.tolist()},
+            "properties": {"elevation": level / units.metres_per_z, "elevation_unit": units.z},
+            "geometry": {"type": "LineString", "coordinates": np.column_stack(xy).tolist()},
         })
     collection = {"type": "FeatureCollection", "features": features}
     if not crs:
-        collection["coordinate_reference"] = "native; CRS unknown; XY assumed metres"
+        collection["coordinate_reference"] = "local; CRS unknown"
+        collection["coordinate_units"] = {"x": units.x, "y": units.y}
     return collection
 
 
-def _write_png(path, preview):
+def _write_png(path, preview, units: ContourUnits):
     fig = Figure(figsize=(8, 6), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
-    fill = ax.pcolormesh(preview.x, preview.y, preview.z, shading="nearest", cmap="terrain")
+    grid = np.meshgrid(preview.x, preview.y) if units.transform is not None else (preview.x, preview.y)
+    x, y = units.xy(*grid)
+    fill = ax.pcolormesh(x, y, preview.z / units.metres_per_z, shading="nearest", cmap="terrain")
     if preview.lines:
-        ax.add_collection(LineCollection([line for _, line in preview.lines],
-                                         colors="#26332d", linewidths=0.7))
-    ax.set(title="Topo Shrinko · Elevation preview", xlabel="X (m)", ylabel="Y (m)",
-           xlim=(preview.x[0], preview.x[-1]), ylim=(preview.y[0], preview.y[-1]))
+        paths = [np.column_stack(units.xy(line[:, 0], line[:, 1])) for _, line in preview.lines]
+        ax.add_collection(LineCollection(paths, colors="#26332d", linewidths=0.7))
+    x_label, y_label, z_label = ("source units" if unit == "source" else unit for unit in (units.x, units.y, units.z))
+    ax.set(title="Topo Shrinko · Elevation preview", xlabel=f"X ({x_label})", ylabel=f"Y ({y_label})",
+           xlim=(x.min(), x.max()), ylim=(y.min(), y.max()))
     ax.set_aspect("equal", adjustable="box")
     ax.ticklabel_format(useOffset=False)
-    fig.colorbar(fill, ax=ax, label="Elevation (m)")
+    fig.colorbar(fill, ax=ax, label=f"Elevation ({z_label})")
     fig.savefig(path, dpi=140)
 
 
 def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int = DEFAULT_GRID_SIZE,
                levels: int = 8, elevation_field: str | None = None, source_crs: str | CRS | None = None,
-               z_unit: str | None = None) -> dict:
+               z_unit: str | None = None, xy_unit: str | None = None, units: str = "native") -> dict:
     """Write the point-array, source metadata and contour preview. Return the metadata."""
+    if units not in CONTOUR_UNITS:
+        raise ValueError("Choose contour units of native, m, ft, or us-ft.")
     output_dir = Path(output_dir)
     filenames = ("points.npz", "metadata.json", "contour.geojson", "contour.png")
     for name in filenames:
@@ -545,9 +626,10 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
-    scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit)
+    scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit, xy_unit=xy_unit)
     preview = make_preview(scan.points, grid_size, levels)
-    contours = _contour_geojson(preview, scan.crs)
+    display = _contour_units(scan, units)
+    contours = _contour_geojson(preview, scan.crs, display)
     if not preview.lines:
         scan.warnings.append(
             "No contour lines were resolved on the preview grid. The retained elevations may be flat "
@@ -555,11 +637,12 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         )
     source_crs_names = {source["metadata"]["source_crs"] for source in scan.sources if source["point_count"]}
     metadata = {
-        "schema_version": 2,
+        "schema_version": 3,
         "point_count": len(scan.points),
         "bounds": {"min": scan.points.min(axis=0).tolist(), "max": scan.points.max(axis=0).tolist()},
         "units": {"x": "m", "y": "m", "z": "m"},
         "source_crs": next(iter(source_crs_names)) if len(source_crs_names) == 1 else None,
+        "source_xy_unit": scan.local_xy_unit,
         "crs": _crs_name(scan.crs),
         "crs_wkt": scan.crs.to_wkt() if scan.crs else None,
         "sources": scan.sources,
@@ -567,8 +650,10 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         "warnings": scan.warnings,
         "contour": {
             "grid_size": preview.grid_size,
-            "levels": preview.levels.tolist(),
-            "elevation_unit": "m",
+            "levels": (preview.levels / display.metres_per_z).tolist(),
+            "units": units,
+            "axis_units": {"x": display.x, "y": display.y, "z": display.z},
+            "elevation_unit": display.z,
             "feature_count": len(contours["features"]),
             "coordinate_reference": "WGS84" if scan.crs else "native",
         },
@@ -580,7 +665,7 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         (stage / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                             encoding="utf-8")
         (stage / "contour.geojson").write_text(json.dumps(contours, allow_nan=False) + "\n", encoding="utf-8")
-        _write_png(stage / "contour.png", preview)
+        _write_png(stage / "contour.png", preview, display)
         for name in filenames:
             (stage / name).rename(output_dir / name)
     return metadata
@@ -595,12 +680,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--levels", type=int, default=8, help="Number of contour levels, 1–50 (default: 8)")
     parser.add_argument("--elevation-field", help="ZIP attribute to use for elevation, case-insensitively")
     parser.add_argument("--source-crs", help="Assign a CRS to sources without one, e.g. EPSG:26915")
-    parser.add_argument("--z-unit", choices=Z_UNITS, help="Input elevation unit override (m, international ft, US survey ft)")
+    parser.add_argument("--units", choices=CONTOUR_UNITS, default="native",
+                        help="Contour units (native by default, ft is international feet)")
+    parser.add_argument("--z-unit", choices=LENGTH_UNITS, help="Input elevation unit override")
+    parser.add_argument("--xy-unit", choices=LENGTH_UNITS, help="Input XY unit for data without a horizontal CRS")
     args = parser.parse_args(argv)
     output = args.output_dir or args.input.with_name(f"{args.input.stem}_preprocessed")
     try:
         metadata = preprocess(args.input, output, grid_size=args.grid_size, levels=args.levels,
-                              elevation_field=args.elevation_field, source_crs=args.source_crs, z_unit=args.z_unit)
+                              elevation_field=args.elevation_field, source_crs=args.source_crs,
+                              z_unit=args.z_unit, xy_unit=args.xy_unit, units=args.units)
     except (ValueError, OSError, EOFError, RuntimeError, ProjError, BadZipFile, laspy.errors.LaspyException) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Imported {metadata['point_count']:,} points and wrote "
