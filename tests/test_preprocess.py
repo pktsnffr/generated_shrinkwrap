@@ -9,12 +9,20 @@ import unittest
 from zipfile import ZipFile
 
 import laspy
+from laspy.vlrs.known import GeoKeyEntryStruct
 import numpy as np
 import shapefile
 from pyproj import CRS, Transformer
 
 
 COMMAND = Path(__file__).resolve().parents[1] / "lidar_preprocess.py"
+
+
+def write_laz(path, header, points):
+    header.offsets = points.min(axis=0)
+    scan = laspy.LasData(header)
+    scan.x, scan.y, scan.z = points.T
+    scan.write(path, do_compress=True)
 
 
 class PreprocessTests(unittest.TestCase):
@@ -24,33 +32,39 @@ class PreprocessTests(unittest.TestCase):
         self.folder = Path(temp.name)
         self.output = self.folder / "output"
 
-    def run_preprocess(self, source, *options):
+    def run_preprocess(self, source, *options, grid_size=24):
+        grid_option = [] if grid_size is None else ["--grid-size", str(grid_size)]
         return subprocess.run(
             [
                 sys.executable, str(COMMAND), str(source), "--output-dir", str(self.output),
-                "--grid-size", "24", "--levels", "6", *options,
+                *grid_option, "--levels", "6", *options,
             ],
             capture_output=True,
             text=True,
             timeout=60,
         )
 
-    def load_outputs(self, result, expected_points):
+    def load_outputs(self, result, expected_points, *, source_xy_crs=None, grid_size=24):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        metadata = json.loads((self.output / "metadata.json").read_text(encoding="utf-8"))
+        self.assertEqual(metadata["point_count"], len(expected_points))
+        self.assertEqual(metadata["units"], {"x": "m", "y": "m", "z": "m"})
+        self.assertEqual(metadata["contour"]["grid_size"], grid_size)
+
+        if source_xy_crs is not None:
+            metric_crs = CRS.from_user_input(metadata["crs"])
+            self.assertTrue(metric_crs.is_projected)
+            self.assertEqual([axis.unit_conversion_factor for axis in metric_crs.axis_info[:2]], [1, 1])
+            transform = Transformer.from_crs(source_xy_crs, metric_crs, always_xy=True)
+            x, y = transform.transform(expected_points[:, 0], expected_points[:, 1], errcheck=True)
+            expected_points = np.column_stack((x, y, expected_points[:, 2]))
+
         with np.load(self.output / "points.npz", allow_pickle=False) as output:
             points = output["points"]
         self.assertEqual(points.dtype, np.dtype("float64"))
         self.assertEqual(points.shape, expected_points.shape)
 
-        def sorted_points(xyz):
-            return xyz[np.lexsort((xyz[:, 2], xyz[:, 1], xyz[:, 0]))]
-
-        np.testing.assert_allclose(
-            sorted_points(points), sorted_points(expected_points), rtol=0, atol=1e-9,
-        )
-        metadata = json.loads((self.output / "metadata.json").read_text(encoding="utf-8"))
-        self.assertEqual(metadata["point_count"], len(expected_points))
-        self.assertEqual(metadata["contour"]["grid_size"], 24)
+        np.testing.assert_allclose(points, expected_points, rtol=0, atol=1e-8)
 
         contours = json.loads((self.output / "contour.geojson").read_text(encoding="utf-8"))
         self.assertEqual(contours["type"], "FeatureCollection")
@@ -77,10 +91,9 @@ class PreprocessTests(unittest.TestCase):
         self.assertGreater(len(preview), 500)
         return np.asarray(vertices), np.asarray(elevations), metadata
 
-    def assert_within_scan(self, xy, points):
-        coordinate_tolerance = 1e-8
-        self.assertTrue(np.all(xy.min(axis=0) >= points[:, :2].min(axis=0) - coordinate_tolerance))
-        self.assertTrue(np.all(xy.max(axis=0) <= points[:, :2].max(axis=0) + coordinate_tolerance))
+    def assert_within_scan(self, xy, points, *, tolerance=1e-8):
+        self.assertTrue(np.all(xy.min(axis=0) >= points[:, :2].min(axis=0) - tolerance))
+        self.assertTrue(np.all(xy.max(axis=0) <= points[:, :2].max(axis=0) + tolerance))
 
     def test_compressed_laz_preserves_scaled_coordinates_and_produces_contours(self):
         columns, rows = np.meshgrid(np.arange(17), np.arange(17))
@@ -105,7 +118,9 @@ class PreprocessTests(unittest.TestCase):
 
         xy, elevations, metadata = self.load_outputs(self.run_preprocess(source), expected_points)
         self.assertIsNone(metadata["crs"])
-        self.assertTrue(metadata["warnings"])
+        warnings = " ".join(metadata["warnings"]).lower()
+        self.assertIn("assum", warnings)
+        self.assertIn("met", warnings)
         self.assert_within_scan(xy, expected_points)
         expected_elevations = 123.125 + (xy[:, 0] - x.min()) + (xy[:, 1] - y.min())
         np.testing.assert_allclose(elevations, expected_elevations, atol=3.0, rtol=0)
@@ -113,6 +128,80 @@ class PreprocessTests(unittest.TestCase):
             np.testing.assert_array_equal(output["classification"], scan.classification)
             np.testing.assert_array_equal(output["return_number"], scan.return_number)
             np.testing.assert_array_equal(output["number_of_returns"], scan.number_of_returns)
+
+    def test_laz_converts_survey_foot_xyz_and_uses_larger_default_grid(self):
+        source_xy_crs = CRS.from_epsg(2227)
+        source_crs = CRS.from_user_input("EPSG:2227+6360")
+        columns, rows = np.meshgrid(np.arange(14), np.arange(14))
+        x = 6_300_000 + 5 * columns.ravel()
+        y = 2_200_000 + 6 * rows.ravel()
+        z = 500 + 2 * columns.ravel() + 3 * rows.ravel()
+
+        header = laspy.LasHeader(point_format=6, version="1.4")
+        header.add_crs(source_crs)
+        source = self.folder / "survey_feet.laz"
+        write_laz(source, header, np.column_stack((x, y, z)).astype(float))
+
+        survey_foot_m = 1200 / 3937
+        expected_points = np.column_stack((x, y, z * survey_foot_m))
+        xy, elevations, metadata = self.load_outputs(
+            self.run_preprocess(source, grid_size=None),
+            expected_points, source_xy_crs=source_xy_crs, grid_size=256,
+        )
+        self.assertEqual(CRS.from_user_input(metadata["source_crs"]), source_crs)
+        claim = metadata["sources"][0]["metadata"]
+        self.assertEqual(claim["source_z_unit"], "us-ft")
+        self.assertAlmostEqual(claim["z_to_meters"], survey_foot_m, places=12)
+        with np.load(self.output / "points.npz", allow_pickle=False) as output:
+            np.testing.assert_allclose(output["points"][:, :2], expected_points[:, :2] * survey_foot_m,
+                                       atol=1e-8, rtol=0)
+        self.assertGreater(len(xy), 600)
+        source_x, source_y = Transformer.from_crs(4326, source_xy_crs, always_xy=True).transform(
+            xy[:, 0], xy[:, 1], errcheck=True,
+        )
+        self.assert_within_scan(np.column_stack((source_x, source_y)), expected_points, tolerance=1e-4)
+        source_elevations = 500 + 0.4 * (source_x - x.min()) + 0.5 * (source_y - y.min())
+        np.testing.assert_allclose(elevations, source_elevations * survey_foot_m, atol=0.03, rtol=0)
+
+    def test_laz_can_assign_missing_crs_and_convert_international_foot_elevations(self):
+        source_crs = CRS.from_epsg(32613)
+        points = np.array([
+            (500_000 + 5 * col, 4_400_000 + 5 * row, 900 + 2 * col + 3 * row)
+            for row in range(10) for col in range(10)
+        ], dtype=float)
+        header = laspy.LasHeader(point_format=3, version="1.2")
+        source = self.folder / "no_crs.laz"
+        write_laz(source, header, points)
+
+        result = self.run_preprocess(source, "--source-crs", "EPSG:32613", "--z-unit", "ft")
+        points[:, 2] *= 0.3048
+        _, _, metadata = self.load_outputs(result, points, source_xy_crs=source_crs)
+        self.assertEqual(CRS.from_user_input(metadata["crs"]), source_crs)
+        source_metadata = metadata["sources"][0]["metadata"]
+        self.assertEqual(source_metadata["source_z_unit"], "ft")
+        self.assertAlmostEqual(source_metadata["z_to_meters"], 0.3048, places=12)
+
+    def test_legacy_laz_converts_geotiff_vertical_units(self):
+        source_crs = CRS.from_epsg(32613)
+        points = np.array([
+            (500_000 + 5 * col, 4_400_000 + 5 * row, 900 + 2 * col + 3 * row)
+            for row in range(10) for col in range(10)
+        ], dtype=float)
+        header = laspy.LasHeader(point_format=3, version="1.2")
+        header.add_crs(source_crs)
+        geokeys, = header.vlrs.get("GeoKeyDirectoryVlr")
+        # GeoTIFF vertical units key (4099), inline EPSG international foot code (9002).
+        geokeys.geo_keys.append(GeoKeyEntryStruct(4099, 0, 1, 9002))
+        geokeys.geo_keys_header.number_of_keys = len(geokeys.geo_keys)
+        source = self.folder / "legacy_vertical_unit.laz"
+        write_laz(source, header, points)
+
+        points[:, 2] *= 0.3048
+        _, _, metadata = self.load_outputs(self.run_preprocess(source), points, source_xy_crs=source_crs)
+        self.assertEqual(CRS.from_user_input(metadata["crs"]), source_crs)
+        source_metadata = metadata["sources"][0]["metadata"]
+        self.assertEqual(source_metadata["source_z_unit"], "ft")
+        self.assertAlmostEqual(source_metadata["z_to_meters"], 0.3048, places=12)
 
     def test_zip_shapefile_reads_dbf_elevation_and_projection(self):
         stem = self.folder / "scan"
@@ -144,7 +233,7 @@ class PreprocessTests(unittest.TestCase):
             }))
 
         result = self.run_preprocess(source, "--elevation-field", "HEIGHT_M")
-        xy, elevations, metadata = self.load_outputs(result, points)
+        xy, elevations, metadata = self.load_outputs(result, points, source_xy_crs=crs)
         self.assertEqual(CRS.from_user_input(metadata["crs"]), crs)
         self.assertEqual(metadata["xml_metadata"]["nested/scan.shp.xml"]["tag"], "metadata")
         self.assertTrue(any("Skipped nested/index.geojson" in msg for msg in metadata["warnings"]))
@@ -170,8 +259,9 @@ class PreprocessTests(unittest.TestCase):
                 "type": "FeatureCollection", "features": features,
             }))
 
-        xy, elevations, metadata = self.load_outputs(self.run_preprocess(source), points)
-        self.assertEqual(CRS.from_user_input(metadata["crs"]), CRS.from_epsg(4326))
+        xy, elevations, _ = self.load_outputs(
+            self.run_preprocess(source), points, source_xy_crs=4326,
+        )
         self.assert_within_scan(xy, points)
         expected_elevations = 1_710 + 20_000 * (xy[:, 0] + 105) + 20_000 * (xy[:, 1] - 39.75)
         np.testing.assert_allclose(elevations, expected_elevations, atol=3.0, rtol=0)

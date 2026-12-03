@@ -1,4 +1,4 @@
-"""Import aerial LiDAR and generate a coarse elevation contour preview."""
+"""Import aerial LiDAR in metres and generate an elevation contour preview."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 import json
+from math import isclose
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
@@ -19,7 +20,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 import numpy as np
 from numpy.typing import NDArray
-from pyproj import CRS, Transformer
+from pyproj import CRS, Transformer, database
 from pyproj.exceptions import ProjError
 from scipy.interpolate import LinearNDInterpolator
 from scipy.spatial import QhullError
@@ -28,6 +29,8 @@ import shapefile
 
 XYZ = NDArray[np.float64]
 CHUNK_SIZE = 1_000_000
+DEFAULT_GRID_SIZE = 256
+Z_UNITS = {"m": ("metre", 1.0), "ft": ("foot", 0.3048), "us-ft": ("US survey foot", 1200 / 3937)}
 LAS_ATTRIBUTES = ("classification", "return_number", "number_of_returns")
 ELEVATION_FIELDS = (
     "elevation", "elev", "z", "elevation_m", "elev_m", "elevation_ft", "elev_ft",
@@ -63,7 +66,8 @@ def _source(name, kind, point_count, metadata):
     return {"name": name, "type": kind, "point_count": point_count, "metadata": metadata}
 
 
-def _read_las(path: Path) -> Scan:
+def _read_las(path: Path, source_crs: CRS | None, z_unit: str | None) -> Scan:
+    warnings = []
     with laspy.open(path) as reader:
         header = reader.header
         if not header.point_count:
@@ -101,11 +105,17 @@ def _read_las(path: Path) -> Scan:
                 for record in records
             ],
         }
-        return Scan(
-            points, header.parse_crs(),
-            [_source(path.name, path.suffix[1:].upper(), len(points), metadata)],
-            attributes,
-        )
+        crs = _source_crs(header.parse_crs(), source_crs, metadata)
+        _normalize_z(points, crs, z_unit, metadata, path.name, warnings, records)
+
+    target = _metric_crs(crs, points) if crs else None
+    if target is not None:
+        _transform_xy(points, crs, target)
+    return Scan(
+        points, target,
+        [_source(path.name, path.suffix[1:].upper(), len(points), metadata)],
+        attributes, warnings=warnings,
+    )
 
 
 def _elevation(properties, field_name):
@@ -265,7 +275,108 @@ def _horizontal(crs):
     raise ValueError(f"No geographic or projected horizontal CRS found in {crs.to_string()}.")
 
 
-def _read_zip(path: Path, elevation_field: str | None) -> Scan:
+def _crs_name(crs):
+    if crs is None:
+        return None
+    # A close EPSG match can use a slightly different grid origin after unit conversion.
+    authority = crs.to_authority(min_confidence=100)
+    return ":".join(authority) if authority else crs.to_string()
+
+
+def _source_crs(declared, fallback, metadata):
+    crs = declared or fallback
+    metadata["source_crs"] = _crs_name(crs)
+    metadata["source_crs_wkt"] = crs.to_wkt() if crs else None
+    metadata["source_crs_origin"] = "input" if declared else "override" if fallback else None
+    return crs
+
+
+def _height_axis(crs):
+    return next((axis for axis in crs.axis_info if axis.direction in ("up", "down")), None)
+
+
+def _geotiff_height_unit(records):
+    # laspy's CRS parser reads the legacy horizontal keys but omits vertical keys.
+    keys = {
+        key.id: key.value_offset
+        for record in records if record.user_id == "LASF_Projection" and record.record_id == 34735
+        for key in getattr(record, "geo_keys", ())
+        if key.tiff_tag_location == 0 and key.count == 1
+    }
+    if 4099 in keys:
+        units = database.get_units_map(auth_name="EPSG", category="linear", allow_deprecated=True)
+        for unit in units.values():
+            if unit.code == str(keys[4099]):
+                return unit.name, unit.conv_factor
+        raise ValueError(f"Unknown GeoTIFF vertical unit {keys[4099]}. Supply --z-unit.")
+    if 4096 in keys and 1024 <= keys[4096] <= 32766:
+        vertical = CRS.from_epsg(keys[4096])
+        if vertical.is_vertical:
+            axis = _height_axis(vertical)
+            if axis:
+                return axis.unit_name, axis.unit_conversion_factor
+    return None
+
+
+def _normalize_z(points, crs, override, metadata, name, warnings, records=()):
+    if override is not None:
+        unit, factor = Z_UNITS[override]
+        origin = "override"
+    else:
+        axis = _height_axis(crs) if crs else None
+        if axis:
+            unit, factor = axis.unit_name, axis.unit_conversion_factor
+            origin = "crs"
+        elif geotiff_unit := _geotiff_height_unit(records):
+            unit, factor = geotiff_unit
+            origin = "geotiff"
+        else:
+            unit, factor = Z_UNITS["m"]
+            origin = "assumed"
+            warnings.append(f"{name} has no declared elevation unit. Assuming metres. Use --z-unit to specify it.")
+    if not np.isfinite(factor) or factor <= 0:
+        raise ValueError(f"Invalid elevation unit for {name}. Supply --z-unit.")
+    if factor != 1:
+        points[:, 2] *= factor
+    symbol = next((key for key, (_, value) in Z_UNITS.items() if isclose(value, factor, rel_tol=1e-12)), unit)
+    metadata.update(source_z_unit=symbol, source_z_unit_name=unit, z_to_meters=factor, z_unit_source=origin)
+
+
+def _metric_crs(crs, points):
+    """Keep projected coordinates in the source projection, using metre axes."""
+    horizontal = _horizontal(crs)
+    if horizontal.is_projected:
+        if all(axis.unit_conversion_factor == 1.0 for axis in horizontal.axis_info):
+            return horizontal
+        definition = horizontal.to_json_dict()
+        projected = definition["source_crs"] if horizontal.is_bound else definition
+        projected.pop("id", None)
+        projected["name"] += " (metres)"
+        for axis in projected["coordinate_system"]["axis"]:
+            axis["unit"] = "metre"
+        return CRS.from_json_dict(definition)
+
+    # Choose a local metric projection from the center of the geographic tile.
+    xy = points[:, :2]
+    center = (xy.min(axis=0) + xy.max(axis=0)) / 2
+    longitude, latitude = Transformer.from_crs(horizontal, 4326, always_xy=True).transform(*center, errcheck=True)
+    if latitude > 84 or latitude < -80:
+        return CRS.from_epsg(32661 if latitude >= 0 else 32761)
+    zone = min(60, max(1, int((longitude + 180) // 6) + 1))
+    return CRS.from_epsg((32600 if latitude >= 0 else 32700) + zone)
+
+
+def _transform_xy(points, source, target):
+    horizontal = _horizontal(source)
+    if horizontal.equals(target, ignore_axis_order=True):
+        return
+    transform = Transformer.from_crs(horizontal, target, always_xy=True)
+    for start in range(0, len(points), CHUNK_SIZE):
+        chunk = points[start:start + CHUNK_SIZE]
+        chunk[:, 0], chunk[:, 1] = transform.transform(chunk[:, 0], chunk[:, 1], errcheck=True)
+
+
+def _read_zip(path: Path, elevation_field: str | None, source_crs: CRS | None, z_unit: str | None) -> Scan:
     sources, layers, warnings = [], [], []
     xml_metadata = {}
     with ZipFile(path) as archive:
@@ -290,44 +401,52 @@ def _read_zip(path: Path, elevation_field: str | None) -> Scan:
             except (ValueError, KeyError, TypeError, ProjError, shapefile.ShapefileException) as exc:
                 raise ValueError(f"Could not read {member.filename}: {exc}") from exc
 
-            metadata["crs"] = crs.to_string() if crs else None
             sources.append(_source(member.filename, kind, len(points), metadata))
+            crs = _source_crs(crs, source_crs, metadata)
             if points:
-                layers.append((member.filename, np.asarray(points, dtype=np.float64), crs))
+                layers.append((member.filename, np.asarray(points, dtype=np.float64), crs, metadata))
             else:
                 warnings.append(f"Skipped {member.filename} because it has no usable elevations.")
 
     if not layers:
         raise ValueError("No usable elevation points found in the ZIP. Supply Z coordinates or an elevation field.")
 
-    crs = next((crs for _, _, crs in layers if crs and crs.is_projected), layers[0][2])
-    for name, points, layer_crs in layers:
-        if (crs is None) != (layer_crs is None):
+    reference = next((layer for layer in layers if layer[2] and layer[2].is_projected), layers[0])
+    target = _metric_crs(reference[2], reference[1]) if reference[2] else None
+    for name, points, crs, metadata in layers:
+        if (target is None) != (crs is None):
             raise ValueError(
                 "ZIP contains elevation layers with both known and missing coordinate systems. "
-                "Supply the missing .prj or package the layers separately."
+                "Supply the missing .prj or use --source-crs."
             )
-        if crs and layer_crs and not _horizontal(crs).equals(_horizontal(layer_crs), ignore_axis_order=True):
-            transform = Transformer.from_crs(_horizontal(layer_crs), _horizontal(crs), always_xy=True)
-            points[:, 0], points[:, 1] = transform.transform(points[:, 0], points[:, 1], errcheck=True)
-            warnings.append(f"Reprojected horizontal coordinates for {name}. Elevations retain their input units.")
+        if target is not None:
+            _transform_xy(points, crs, target)
+        _normalize_z(points, crs, z_unit, metadata, name, warnings)
     points = layers[0][1] if len(layers) == 1 else np.concatenate([layer[1] for layer in layers])
-    return Scan(points, crs, sources, xml_metadata=xml_metadata, warnings=warnings)
+    return Scan(points, target, sources, xml_metadata=xml_metadata, warnings=warnings)
 
 
-def load_scan(path: str | Path, elevation_field: str | None = None) -> Scan:
-    """Read a .laz, .las, or vector .zip into a scaled float64 (N, 3) array."""
+def load_scan(path: str | Path, elevation_field: str | None = None, *,
+              source_crs: str | CRS | None = None, z_unit: str | None = None) -> Scan:
+    """Read an elevation file into a float64 (N, 3) array of XYZ metres."""
     path = Path(path)
+    if z_unit is not None and z_unit not in Z_UNITS:
+        raise ValueError("Choose a Z unit of m, ft, or us-ft.")
+    fallback = CRS.from_user_input(source_crs) if source_crs is not None else None
     suffix = path.suffix.lower()
     if suffix in {".laz", ".las"}:
-        return _read_las(path)
-    if suffix == ".zip":
-        return _read_zip(path, elevation_field)
-    raise ValueError("Choose a .laz, .las, or .zip input file.")
+        scan = _read_las(path, fallback, z_unit)
+    elif suffix == ".zip":
+        scan = _read_zip(path, elevation_field, fallback, z_unit)
+    else:
+        raise ValueError("Choose a .laz, .las, or .zip input file.")
+    if not scan.crs:
+        scan.warnings.append("No horizontal CRS was provided. Assuming native XY metres. Use --source-crs to assign a CRS.")
+    return scan
 
 
-def make_preview(points: XYZ, grid_size: int = 64, level_count: int = 8) -> Preview:
-    """Interpolate cell-high LiDAR points over a coarse, footprint-limited grid."""
+def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: int = 8) -> Preview:
+    """Interpolate cell-high LiDAR points over a footprint-limited grid."""
     if not 8 <= grid_size <= 512 or not 1 <= level_count <= 50:
         raise ValueError("Use a grid size from 8 to 512 and a contour level count from 1 to 50.")
     if len(points) < 3:
@@ -390,12 +509,12 @@ def _contour_geojson(preview, crs):
             line = np.column_stack((x, y))
         features.append({
             "type": "Feature",
-            "properties": {"elevation": level},
+            "properties": {"elevation": level, "elevation_unit": "m"},
             "geometry": {"type": "LineString", "coordinates": line.tolist()},
         })
     collection = {"type": "FeatureCollection", "features": features}
     if not crs:
-        collection["coordinate_reference"] = "native; CRS unknown"
+        collection["coordinate_reference"] = "native; CRS unknown; XY assumed metres"
     return collection
 
 
@@ -407,16 +526,17 @@ def _write_png(path, preview):
     if preview.lines:
         ax.add_collection(LineCollection([line for _, line in preview.lines],
                                          colors="#26332d", linewidths=0.7))
-    ax.set(title="Topo Shrinko · Elevation preview", xlabel="X (source CRS)", ylabel="Y (source CRS)",
+    ax.set(title="Topo Shrinko · Elevation preview", xlabel="X (m)", ylabel="Y (m)",
            xlim=(preview.x[0], preview.x[-1]), ylim=(preview.y[0], preview.y[-1]))
     ax.set_aspect("equal", adjustable="box")
     ax.ticklabel_format(useOffset=False)
-    fig.colorbar(fill, ax=ax, label="Elevation (input units)")
+    fig.colorbar(fill, ax=ax, label="Elevation (m)")
     fig.savefig(path, dpi=140)
 
 
-def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int = 64,
-               levels: int = 8, elevation_field: str | None = None) -> dict:
+def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int = DEFAULT_GRID_SIZE,
+               levels: int = 8, elevation_field: str | None = None, source_crs: str | CRS | None = None,
+               z_unit: str | None = None) -> dict:
     """Write the point-array, source metadata and contour preview. Return the metadata."""
     output_dir = Path(output_dir)
     filenames = ("points.npz", "metadata.json", "contour.geojson", "contour.png")
@@ -425,21 +545,22 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
-    scan = load_scan(input_path, elevation_field)
+    scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit)
     preview = make_preview(scan.points, grid_size, levels)
     contours = _contour_geojson(preview, scan.crs)
-    if not scan.crs:
-        scan.warnings.append("No CRS was provided. Contour coordinates use native XY, not standard WGS84 GeoJSON.")
     if not preview.lines:
         scan.warnings.append(
             "No contour lines were resolved on the preview grid. The retained elevations may be flat "
             "or the sampled footprint may be too narrow at this grid size."
         )
+    source_crs_names = {source["metadata"]["source_crs"] for source in scan.sources if source["point_count"]}
     metadata = {
-        "schema_version": 1,
+        "schema_version": 2,
         "point_count": len(scan.points),
         "bounds": {"min": scan.points.min(axis=0).tolist(), "max": scan.points.max(axis=0).tolist()},
-        "crs": scan.crs.to_string() if scan.crs else None,
+        "units": {"x": "m", "y": "m", "z": "m"},
+        "source_crs": next(iter(source_crs_names)) if len(source_crs_names) == 1 else None,
+        "crs": _crs_name(scan.crs),
         "crs_wkt": scan.crs.to_wkt() if scan.crs else None,
         "sources": scan.sources,
         "xml_metadata": scan.xml_metadata,
@@ -447,6 +568,7 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         "contour": {
             "grid_size": preview.grid_size,
             "levels": preview.levels.tolist(),
+            "elevation_unit": "m",
             "feature_count": len(contours["features"]),
             "coordinate_reference": "WGS84" if scan.crs else "native",
         },
@@ -468,14 +590,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="A .laz or .las point cloud, or a ZIP of vector layers")
     parser.add_argument("--output-dir", type=Path, help="Output folder (default: INPUT_preprocessed beside the input)")
-    parser.add_argument("--grid-size", type=int, default=64, help="Preview grid samples per axis, 8–512 (default: 64)")
+    parser.add_argument("--grid-size", type=int, default=DEFAULT_GRID_SIZE,
+                        help=f"Preview grid samples per axis, 8–512 (default: {DEFAULT_GRID_SIZE})")
     parser.add_argument("--levels", type=int, default=8, help="Number of contour levels, 1–50 (default: 8)")
     parser.add_argument("--elevation-field", help="ZIP attribute to use for elevation, case-insensitively")
+    parser.add_argument("--source-crs", help="Assign a CRS to sources without one, e.g. EPSG:26915")
+    parser.add_argument("--z-unit", choices=Z_UNITS, help="Input elevation unit override (m, international ft, US survey ft)")
     args = parser.parse_args(argv)
     output = args.output_dir or args.input.with_name(f"{args.input.stem}_preprocessed")
     try:
         metadata = preprocess(args.input, output, grid_size=args.grid_size, levels=args.levels,
-                              elevation_field=args.elevation_field)
+                              elevation_field=args.elevation_field, source_crs=args.source_crs, z_unit=args.z_unit)
     except (ValueError, OSError, EOFError, RuntimeError, ProjError, BadZipFile, laspy.errors.LaspyException) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Imported {metadata['point_count']:,} points and wrote "
