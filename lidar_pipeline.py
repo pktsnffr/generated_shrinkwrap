@@ -3,13 +3,14 @@ import argparse
 from pathlib import Path
 import numpy as np
 from lidar_preprocess import preprocess
-from lidar_surface import MAX_PREVIEW_TRIANGLES, generate_surface, render_stl_preview
+from lidar_surface import MAX_PREVIEW_TRIANGLES, render_stl_preview
 from lidar_volume import generate_volume
+import lidar_roof_surface as roofs
 
 
-def _render_pipeline_surface(output, surface, bounds):
+def _render_pipeline_surface(output, surface, bounds, *, preview_name='surface-3d.png'):
     stl=output/'surface'/'surface.stl'
-    image=output/'surface'/'surface-3d.png'
+    image=output/'surface'/preview_name
     if bounds is not None or surface['triangle_count'] <= MAX_PREVIEW_TRIANGLES:
         return render_stl_preview(stl,image,bounds=bounds)
     # Large adaptive surfaces can exceed the renderer's limit. Select a central
@@ -35,40 +36,48 @@ def _render_pipeline_surface(output, surface, bounds):
     raise ValueError('Could not select an STL preview crop; set --render-bounds explicitly')
 
 
-def run(input_path, output_dir, *, resolution=64, clearance=10, osm_xml=None,
+def run(input_path, output_dir, *, resolution=roofs.DEFAULT_RESOLUTION, clearance=10, osm_xml=None,
         ms_index=None, ms_cache=None, classification_previews=False, render=False,
-        render_bounds=None, difference_map=False, tightness=.8, refinement=1, terrain=None):
+        render_bounds=None, difference_map=False, tightness=roofs.DEFAULT_TIGHTNESS, refinement=roofs.DEFAULT_REFINEMENT, terrain=None):
+    roofs.validate_settings(resolution,tightness,refinement)
+    if not np.isfinite(clearance) or clearance<=0:raise ValueError('clearance must be finite and positive')
     output=Path(output_dir)
     if output.exists(): raise ValueError('Choose a new output directory')
     output.mkdir(parents=True)
     pre=preprocess(input_path,output/'preprocessed',osm=osm_xml is None,osm_xml=osm_xml,
                    ms_buildings=True,ms_index=ms_index,ms_cache=ms_cache,
                    ms_allow_osm_fallback=True,osm_optional=osm_xml is None,classification_previews=classification_previews)
-    from lidar_roof_surface import generate_wall_surface
-    surf=generate_wall_surface(output/'preprocessed'/'points.npz',output/'surface',resolution=resolution,tightness=tightness,refinement=refinement)
+    surf=roofs.generate_wall_surface(output/'preprocessed'/'points.npz',output/'surface',resolution=resolution,tightness=tightness,refinement=refinement)
     if terrain is not None:
         from lidar_terrain import preprocess_terrain
         preprocess_terrain(input_path,terrain,output/'terrain')
-    volume=generate_volume(output/'surface'/'surface.npz',output/'volume',clearance=clearance)
-    if render:
-        _render_pipeline_surface(output,surf,render_bounds)
-    if difference_map:
-        from lidar_difference import difference_map as compare
-        compare(output/'preprocessed'/'points.npz',output/'surface'/'surface.stl',
-                output/'surface'/'surface_metadata.json',output/'difference')
+    volume=export_surface(output,surf,render=render,render_bounds=render_bounds,difference_map=difference_map,clearance=clearance)
     return pre,surf,volume
 
 
+def export_surface(output, surface, *, render=False, render_bounds=None, difference_map=False, preview_name='surface-3d.png', clearance=10, points_path=None):
+    """Export a closed air volume and optional validation assets for one mesh."""
+    output=Path(output)
+    volume=generate_volume(output/'surface'/'surface.npz',output/'volume',clearance=clearance)
+    if render:
+        _render_pipeline_surface(output,surface,render_bounds,preview_name=preview_name)
+    if difference_map:
+        from lidar_difference import difference_map as compare
+        compare(points_path or output/'preprocessed'/'points.npz',output/'surface'/'surface.stl',
+                output/'surface'/'surface_metadata.json',output/'difference')
+    return volume
+
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__)
+    p=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument('input');p.add_argument('--output-dir',required=True)
-    p.add_argument('--resolution',type=int,default=64);p.add_argument('--clearance',type=float,default=10)
+    p.add_argument('--resolution',type=int,default=roofs.DEFAULT_RESOLUTION,help='Base grid samples per axis');p.add_argument('--clearance',type=float,default=10)
     p.add_argument('--osm-xml',help='Reuse an OSM snapshot');p.add_argument('--ms-index');p.add_argument('--ms-cache')
     p.add_argument('--classification-previews',action='store_true');p.add_argument('--render',action='store_true')
     p.add_argument('--render-bounds',nargs=4,type=float,metavar=('XMIN','YMIN','XMAX','YMAX'),help='Crop the STL preview in local metres')
     p.add_argument('--difference-map',action='store_true',help='Compare non-noise LiDAR returns with the exported STL')
-    p.add_argument('--tightness',type=float,default=.8)
-    p.add_argument('--refinement',type=int,choices=(1,2),default=1)
+    p.add_argument('--tightness',type=float,default=roofs.DEFAULT_TIGHTNESS,help='Surface tightness (0–1)')
+    p.add_argument('--refinement',type=int,choices=(1,2),default=roofs.DEFAULT_REFINEMENT,help='Grid refinement multiplier')
     p.add_argument('--terrain',help='Collocated elevation TIF')
     a=p.parse_args()
     try: pre,surface,volume=run(a.input,a.output_dir,resolution=a.resolution,clearance=a.clearance,osm_xml=a.osm_xml,ms_index=a.ms_index,ms_cache=a.ms_cache,classification_previews=a.classification_previews,render=a.render or a.render_bounds is not None,render_bounds=a.render_bounds,difference_map=a.difference_map,tightness=a.tightness,refinement=a.refinement,terrain=a.terrain)

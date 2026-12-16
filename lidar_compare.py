@@ -1,10 +1,9 @@
 """Run the 2x2 roof/wall validation and refresh the README image gallery."""
 import argparse,json,shutil,hashlib
 from pathlib import Path
-from lidar_roof_surface import generate_wall_surface
+from lidar_roof_surface import DEFAULT_RESOLUTION, generate_wall_surface
 from lidar_surface import render_stl_preview
-from lidar_volume import generate_volume
-from lidar_difference import difference_map
+from lidar_pipeline import export_surface
 
 
 def gallery(output,readme,terrain=None,preprocessed=None):
@@ -12,6 +11,7 @@ def gallery(output,readme,terrain=None,preprocessed=None):
     destination=readme.parent/'examples'/'roof-validation';destination.mkdir(parents=True,exist_ok=True)
     lines=['<!-- roof-validation:start -->','## Current roof and wall validation','',
            'Validation inputs: `64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz` and `991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif`. Use this pair for future visual comparisons. Gray faces carry height-colored vertices. The angled reference supplied with the request is qualitative only.','']
+    lines.extend(['![Setting comparison](examples/roof-validation/comparison.png)','','<details>','<summary>All validation images</summary>',''])
     rows=[];results=[]
     for t in (.35,.85):
         for r in (1,2):
@@ -37,6 +37,7 @@ def gallery(output,readme,terrain=None,preprocessed=None):
     if terrain:
         target=destination/'terrain-contour.png';shutil.copyfile(Path(terrain)/'terrain_contour.png',target)
         lines.extend(['### LiDAR and TIF contour with WGS84 corner coordinates','',f'![Terrain contour](examples/roof-validation/{target.name})',''])
+    lines.extend(['</details>',''])
     (destination/'results.json').write_text(json.dumps(results,indent=2)+'\n')
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -45,7 +46,6 @@ def gallery(output,readme,terrain=None,preprocessed=None):
     for ax,(t,r) in zip(fig.subplots(2,2).ravel(),[(.35,1),(.35,2),(.85,1),(.85,2)]):
         ax.imshow(imread(destination/f't{t}-r{r}-detail.png'));ax.set_title(f'Tightness {t}, refinement {r}');ax.axis('off')
     fig.savefig(destination/'comparison.png',dpi=120)
-    lines.extend(['![Two tightness and refinement levels](examples/roof-validation/comparison.png)',''])
     lines.extend(['| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below |','|---|---|---|---|---|---|',*rows,'',
         'Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.','<!-- roof-validation:end -->'])
     text=readme.read_text();start=text.find('<!-- roof-validation:start -->')
@@ -59,11 +59,9 @@ def main():
     for t in (.35,.85):
         for r in (1,2):
             dest=out/f't{t}-r{r}'
-            generate_wall_surface(Path(a.preprocessed)/'points.npz',dest/'surface',resolution=80,tightness=t,refinement=r)
-            generate_volume(dest/'surface/surface.npz',dest/'volume',clearance=10)
-            render_stl_preview(dest/'surface/surface.stl',dest/'surface/vertices.png')
+            surface=generate_wall_surface(Path(a.preprocessed)/'points.npz',dest/'surface',resolution=DEFAULT_RESOLUTION,tightness=t,refinement=r)
+            export_surface(dest,surface,render=True,difference_map=True,preview_name='vertices.png',points_path=Path(a.preprocessed)/'points.npz')
             render_stl_preview(dest/'surface/surface.stl',dest/'surface/detail.png',bounds=(160,220,450,500))
-            difference_map(Path(a.preprocessed)/'points.npz',dest/'surface/surface.stl',dest/'surface/surface_metadata.json',dest/'difference')
     gallery(out,a.readme,a.terrain_output,a.preprocessed)
 
 if __name__=='__main__':main()
