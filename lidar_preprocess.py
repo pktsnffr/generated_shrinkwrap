@@ -17,7 +17,9 @@ from defusedxml.common import DefusedXmlException
 import laspy
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import LineCollection
+from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.figure import Figure
+from matplotlib.patches import Patch
 import numpy as np
 from numpy.typing import NDArray
 from pyproj import CRS, Transformer, database
@@ -33,6 +35,17 @@ DEFAULT_GRID_SIZE = 256
 LENGTH_UNITS = {"m": ("metre", 1.0), "ft": ("foot", 0.3048), "us-ft": ("US survey foot", 1200 / 3937)}
 CONTOUR_UNITS = ("native", *LENGTH_UNITS)
 LAS_ATTRIBUTES = ("classification", "return_number", "number_of_returns")
+# Group IDs are stable values in points.npz. Original LAS codes remain available.
+CLASSIFICATION_GROUPS = {
+    0: ("unclassified", "#a6a6a6"),
+    1: ("ground", "#b57a46"),
+    2: ("water", "#3b82b8"),
+    3: ("bridge deck", "#a56bc1"),
+    4: ("vegetation", "#57a35c"),
+    5: ("building", "#dc8950"),
+    6: ("noise", "#dd4160"),
+    7: ("other", "#69798d"),
+}
 ELEVATION_FIELDS = (
     "elevation", "elev", "z", "elevation_m", "elev_m", "elevation_ft", "elev_ft",
     "z_m", "z_ft", "altitude", "height", "height_m", "height_ft",
@@ -62,6 +75,7 @@ class Preview:
     levels: XYZ
     lines: list[tuple[float, XYZ]]
     grid_size: int
+    sample_indices: NDArray[np.intp]
 
 
 @dataclass
@@ -81,6 +95,22 @@ class ContourUnits:
 
 def _source(name, kind, point_count, metadata):
     return {"name": name, "type": kind, "point_count": point_count, "metadata": metadata}
+
+
+def _classification_groups(classification, las_version):
+    """Map LAS codes to stable categories while preserving vendor-defined codes."""
+    groups = np.full(classification.shape, 7, dtype=np.uint8)
+    groups[np.isin(classification, (0, 1))] = 0
+    groups[classification == 2] = 1
+    groups[classification == 9] = 2
+    groups[np.isin(classification, (3, 4, 5))] = 4
+    groups[classification == 6] = 5
+    groups[classification == 7] = 6
+    # Codes 17 and 18 were user-definable before LAS 1.4.
+    if las_version >= (1, 4):
+        groups[classification == 17] = 3
+        groups[classification == 18] = 6
+    return groups
 
 
 def _read_las(path: Path, source_crs: CRS | None, z_unit: str | None) -> Scan:
@@ -104,6 +134,10 @@ def _read_las(path: Path, source_crs: CRS | None, z_unit: str | None) -> Scan:
             start = end
         if start != header.point_count:
             raise ValueError(f"The LAS header declares {header.point_count} points, but {start} were read.")
+
+        groups = _classification_groups(attributes["classification"], (header.version.major, header.version.minor))
+        attributes["classification_group"] = groups
+        attributes["noise_mask"] = groups == 6
 
         records = [*header.vlrs, *(header.evlrs or [])]
         metadata = {
@@ -532,7 +566,7 @@ def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: i
         generator = contourpy.contour_generator(x=x, y=y, z=z)
         lines = [(float(level), line) for level in levels for line in generator.lines(level)
                  if len(line) >= 2 and np.any(line[1:] != line[:-1])]
-    return Preview(x, y, z, levels, lines, grid_size)
+    return Preview(x, y, z, levels, lines, grid_size, sample_indices.reshape(grid_size, grid_size))
 
 
 def _contour_units(scan: Scan, mode: str) -> ContourUnits:
@@ -613,6 +647,61 @@ def _write_png(path, preview, units: ContourUnits):
     fig.savefig(path, dpi=140)
 
 
+def _classification_summary(scan):
+    classification = scan.attributes.get("classification")
+    if classification is None:
+        return {"available": False, "reason": "no classification field"}
+
+    groups = scan.attributes["classification_group"]
+    codes, counts = np.unique(classification, return_counts=True)
+    group_counts = np.bincount(groups, minlength=len(CLASSIFICATION_GROUPS))
+    available = bool(np.any(groups != 0))
+    return {
+        "available": available,
+        "reason": None if available else "all points are unclassified",
+        "codes": {str(int(code)): int(count) for code, count in zip(codes, counts, strict=True)},
+        "groups": {
+            str(code): {"name": name, "point_count": int(group_counts[code])}
+            for code, (name, _) in CLASSIFICATION_GROUPS.items()
+        },
+        "noise_point_count": int(group_counts[6]),
+        "preview_method": "classification of the highest point in each occupied preview cell" if available else None,
+    }
+
+
+def _write_classification_png(path, preview, units: ContourUnits, groups, *, show_contours):
+    indices = preview.sample_indices
+    occupied = indices < len(groups)
+    classes = np.zeros(indices.shape, dtype=np.uint8)
+    classes[occupied] = groups[indices[occupied]]
+    classes = np.ma.array(classes, mask=~occupied)
+
+    fig = Figure(figsize=(9, 6), layout="constrained")
+    FigureCanvasAgg(fig)
+    ax = fig.subplots()
+    grid = np.meshgrid(preview.x, preview.y) if units.transform is not None else (preview.x, preview.y)
+    x, y = units.xy(*grid)
+    colors = [value[1] for value in CLASSIFICATION_GROUPS.values()]
+    colormap = ListedColormap(colors)
+    colormap.set_bad("white")
+    ax.pcolormesh(x, y, classes, shading="nearest", cmap=colormap,
+                  norm=BoundaryNorm(np.arange(len(colors) + 1) - 0.5, len(colors)))
+    if show_contours and preview.lines:
+        paths = [np.column_stack(units.xy(line[:, 0], line[:, 1])) for _, line in preview.lines]
+        ax.add_collection(LineCollection(paths, colors="#26332d", linewidths=0.7))
+    x_label, y_label = ("source units" if unit == "source" else unit for unit in (units.x, units.y))
+    title = "Classification and elevation contours" if show_contours else "Highest-point classification"
+    ax.set(title=title, xlabel=f"X ({x_label})", ylabel=f"Y ({y_label})",
+           xlim=(x.min(), x.max()), ylim=(y.min(), y.max()))
+    ax.set_aspect("equal", adjustable="box")
+    ax.ticklabel_format(useOffset=False)
+    present = np.unique(classes.compressed())
+    handles = [Patch(facecolor=CLASSIFICATION_GROUPS[int(code)][1],
+                     label=CLASSIFICATION_GROUPS[int(code)][0].capitalize()) for code in present]
+    ax.legend(handles=handles, title="LAS classification", loc="upper left", bbox_to_anchor=(1.02, 1))
+    fig.savefig(path, dpi=140)
+
+
 def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int = DEFAULT_GRID_SIZE,
                levels: int = 8, elevation_field: str | None = None, source_crs: str | CRS | None = None,
                z_unit: str | None = None, xy_unit: str | None = None, units: str = "native") -> dict:
@@ -620,13 +709,16 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
     if units not in CONTOUR_UNITS:
         raise ValueError("Choose contour units of native, m, ft, or us-ft.")
     output_dir = Path(output_dir)
+    scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit, xy_unit=xy_unit)
+    classification = _classification_summary(scan)
     filenames = ("points.npz", "metadata.json", "contour.geojson", "contour.png")
+    if classification["available"]:
+        filenames += ("classification_contour.png", "classification.png")
     for name in filenames:
         path = output_dir / name
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
-    scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit, xy_unit=xy_unit)
     preview = make_preview(scan.points, grid_size, levels)
     display = _contour_units(scan, units)
     contours = _contour_geojson(preview, scan.crs, display)
@@ -648,6 +740,7 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         "sources": scan.sources,
         "xml_metadata": scan.xml_metadata,
         "warnings": scan.warnings,
+        "classification": classification,
         "contour": {
             "grid_size": preview.grid_size,
             "levels": (preview.levels / display.metres_per_z).tolist(),
@@ -666,6 +759,12 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
                                             encoding="utf-8")
         (stage / "contour.geojson").write_text(json.dumps(contours, allow_nan=False) + "\n", encoding="utf-8")
         _write_png(stage / "contour.png", preview, display)
+        if classification["available"]:
+            groups = scan.attributes["classification_group"]
+            _write_classification_png(stage / "classification_contour.png", preview, display, groups,
+                                      show_contours=True)
+            _write_classification_png(stage / "classification.png", preview, display, groups,
+                                      show_contours=False)
         for name in filenames:
             (stage / name).rename(output_dir / name)
     return metadata
