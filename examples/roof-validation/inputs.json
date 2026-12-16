@@ -1,0 +1,24 @@
+{
+  "validation_files": [
+    {
+      "name": "64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz",
+      "sha256": "9f78859eae5a38a5082fcfd3449674abbe7f66b062ddeec9208a6b34d580998d",
+      "bytes": 22156022
+    },
+    {
+      "name": "991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif",
+      "sha256": "14bfde1c3ad94e7f64bd5ff87c987ef8aed24301971731d1f9ca2ca6cafd2b41",
+      "bytes": 24666098
+    }
+  ],
+  "reference": "Angled point-cloud image supplied in the request; qualitative geometry reference, no calibrated camera pose.",
+  "tightness": [
+    0.35,
+    0.85
+  ],
+  "refinement": [
+    1,
+    2
+  ],
+  "base_resolution": 80
+}

@@ -1,0 +1,78 @@
+[
+  {
+    "setting": "t0.35-r1",
+    "triangles": 25456,
+    "buildings": 132,
+    "microsoft_buildings": 129,
+    "osm_fallback_buildings": 3,
+    "spike_cells_removed": 590,
+    "primitive_components": 0,
+    "volume_paired_edges": true,
+    "stl_sha256": "333c0757744aad681125cc2cc878020f49e0ee842c3dba046198a8c05ac26154",
+    "comparison": {
+      "non_noise_matched": 4304522,
+      "non_noise_outside_stl_xy": 0,
+      "above_1m": 531145,
+      "below_minus_1m": 1973184,
+      "min_m": -122.18369256767578,
+      "max_m": 118.94606703316035
+    }
+  },
+  {
+    "setting": "t0.35-r2",
+    "triangles": 74820,
+    "buildings": 133,
+    "microsoft_buildings": 130,
+    "osm_fallback_buildings": 3,
+    "spike_cells_removed": 1233,
+    "primitive_components": 5,
+    "volume_paired_edges": true,
+    "stl_sha256": "472c357ae819fc0c1c40255df63f95ca94423d49321b3745e96fa580ec11b641",
+    "comparison": {
+      "non_noise_matched": 4304522,
+      "non_noise_outside_stl_xy": 0,
+      "above_1m": 485597,
+      "below_minus_1m": 1725362,
+      "min_m": -122.62163885869818,
+      "max_m": 118.89922371361786
+    }
+  },
+  {
+    "setting": "t0.85-r1",
+    "triangles": 25456,
+    "buildings": 132,
+    "microsoft_buildings": 129,
+    "osm_fallback_buildings": 3,
+    "spike_cells_removed": 590,
+    "primitive_components": 0,
+    "volume_paired_edges": true,
+    "stl_sha256": "8e84e44a69d92de32d06cf2017670df6c391e097a3e9e59ed9ef0f2748d0a77e",
+    "comparison": {
+      "non_noise_matched": 4304522,
+      "non_noise_outside_stl_xy": 0,
+      "above_1m": 454147,
+      "below_minus_1m": 2032182,
+      "min_m": -122.6563763098177,
+      "max_m": 118.94606702473725
+    }
+  },
+  {
+    "setting": "t0.85-r2",
+    "triangles": 74820,
+    "buildings": 133,
+    "microsoft_buildings": 130,
+    "osm_fallback_buildings": 3,
+    "spike_cells_removed": 1233,
+    "primitive_components": 3,
+    "volume_paired_edges": true,
+    "stl_sha256": "568d8b648a328d60dc20b26fe7ead6d2e4b9511521749931fdbbf6460bf2bd16",
+    "comparison": {
+      "non_noise_matched": 4304522,
+      "non_noise_outside_stl_xy": 0,
+      "above_1m": 402795,
+      "below_minus_1m": 1577807,
+      "min_m": -122.9915254163901,
+      "max_m": 118.89922399712789
+    }
+  }
+]

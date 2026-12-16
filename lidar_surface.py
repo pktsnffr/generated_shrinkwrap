@@ -490,7 +490,9 @@ def _render_preview(path, triangles):
     ax.set_proj_type("ortho")
     ax.view_init(elev=32, azim=-58)
     ax.set_axis_off()
-    ax.add_collection3d(Poly3DCollection(triangles, facecolors=colors, edgecolors="none", antialiaseds=False))
+    ax.add_collection3d(Poly3DCollection(triangles, facecolors=np.column_stack((np.tile([.72,.75,.78],(len(brightness),1))*brightness[:,None],np.ones(len(brightness)))), edgecolors="none", antialiaseds=False))
+    dots = np.unique(triangles.reshape(-1,3),axis=0)
+    ax.scatter(dots[:,0],dots[:,1],dots[:,2],c=dots[:,2],cmap=cmap,norm=normalize,s=1.2,depthshade=False,linewidths=0)
     padding = max(extent) * 0.035
     min_limit, max_limit = low - padding, high + padding
     ax.set_xlim(min_limit[0], max_limit[0])

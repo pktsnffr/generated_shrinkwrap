@@ -628,7 +628,7 @@ def _contour_geojson(preview, crs, units: ContourUnits):
     return collection
 
 
-def _write_png(path, preview, units: ContourUnits):
+def _write_png(path, preview, units: ContourUnits, crs=None):
     fig = Figure(figsize=(8, 6), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
@@ -644,7 +644,16 @@ def _write_png(path, preview, units: ContourUnits):
     ax.set_aspect("equal", adjustable="box")
     ax.ticklabel_format(useOffset=False)
     fig.colorbar(fill, ax=ax, label=f"Elevation ({z_label})")
+    if crs is not None:
+        annotate_geographic(ax,preview,crs)
     fig.savefig(path, dpi=140)
+
+
+def annotate_geographic(ax, preview, crs):
+    tx=Transformer.from_crs(crs,4326,always_xy=True)
+    west,south=tx.transform(preview.x[0],preview.y[0])
+    east,north=tx.transform(preview.x[-1],preview.y[-1])
+    ax.text(.01,.99,f"SW: {south:.5f}°, {west:.5f}°\nNE: {north:.5f}°, {east:.5f}°\nlatitude, longitude (WGS84)",transform=ax.transAxes,va="top",fontsize=8,bbox=dict(facecolor="white",alpha=.85,edgecolor="none"))
 
 
 def _classification_summary(scan):
@@ -818,7 +827,7 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         (stage / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                             encoding="utf-8")
         (stage / "contour.geojson").write_text(json.dumps(contours, allow_nan=False) + "\n", encoding="utf-8")
-        _write_png(stage / "contour.png", preview, display)
+        _write_png(stage / "contour.png", preview, display, scan.crs)
         if classification["available"] and classification_previews:
             groups = scan.attributes["classification_group"]
             _write_classification_png(stage / "classification_contour.png", preview, display, groups,

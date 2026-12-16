@@ -94,7 +94,7 @@ def _read_terrain(path, preview, crs, band):
     return raster, metadata
 
 
-def _write_terrain_contour(path, preview, terrain, display):
+def _write_terrain_contour(path, preview, terrain, display, crs=None):
     fig = Figure(figsize=(8, 6), layout="constrained")
     FigureCanvasAgg(fig)
     ax = fig.subplots()
@@ -114,6 +114,9 @@ def _write_terrain_contour(path, preview, terrain, display):
     ax.set_aspect("equal", adjustable="box")
     ax.ticklabel_format(useOffset=False)
     fig.colorbar(fill, ax=ax, label=f"LiDAR elevation ({z_label})")
+    if crs is not None:
+        from lidar_preprocess import annotate_geographic
+        annotate_geographic(ax,preview,crs)
     fig.savefig(path, dpi=140)
 
 
@@ -157,7 +160,7 @@ def preprocess_terrain(input_path, terrain_path, output_dir, *, band=None, grid_
                             lidar_z=preview.z, terrain=terrain)
         (stage / "terrain_metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                                      encoding="utf-8")
-        _write_terrain_contour(stage / "terrain_contour.png", preview, terrain, display)
+        _write_terrain_contour(stage / "terrain_contour.png", preview, terrain, display, scan.crs)
         for name in filenames:
             (stage / name).rename(output_dir / name)
     return metadata
