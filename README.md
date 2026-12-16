@@ -84,18 +84,83 @@ layers use different coordinate systems or units.
 
 | File | Contents |
 | --- | --- |
-| `points.npz` | Float64 array `points` of shape `(N, 3)` in X, Y, Z order, in metres. LAS/LAZ also saves aligned `classification`, `return_number`, and `number_of_returns` arrays. |
-| `metadata.json` | Point count, metric bounds, input and output CRS when available, Z conversion factors and assumptions, parsed XML, and contour settings. |
+| `points.npz` | Float64 array `points` of shape `(N, 3)` in X, Y, Z order, in metres. LAS/LAZ also saves aligned `classification`, `classification_group`, `noise_mask`, `return_number`, and `number_of_returns` arrays. |
+| `metadata.json` | Point count, metric bounds, input and output CRS, classification counts, Z conversion factors and assumptions, parsed XML, and contour settings. |
 | `contour.geojson` | Elevation isolines with an `elevation_unit` property. Georeferenced XY coordinates use WGS84 longitude and latitude. Unknown-CRS scans export local XY and need a CRS before GIS use. |
 | `contour.png` | Elevation and isoline preview with unit labels for the map axes and elevation legend. |
+| `classification_contour.png` | Highest-point classifications with elevation contour lines. Created when LAS/LAZ contains classified points. |
+| `classification.png` | Highest-point classification map with a categorical legend. Created when LAS/LAZ contains classified points. |
 
 The preview retains the highest point per grid cell and interpolates linearly
 inside the retained points' convex hull. It can bridge gaps and include canopy
 and roofs. Flat scans produce a color preview with no isolines. The point array
 preserves the full resolution of the usable input.
 
+For LAS and LAZ, `classification` retains each original LAS classification
+code. `classification_group` provides aligned, stable categories for future
+structure-aware processing. The group IDs are 0 for unclassified, 1 for ground,
+2 for water, 3 for bridge deck, 4 for vegetation, 5 for building, 6 for noise,
+and 7 for other codes. LAS 1.4 codes 17 and 18 are bridge deck and high noise.
+In older LAS versions those codes are user-defined and belong to the other
+group. Low, medium, and high vegetation are grouped together. Original codes
+remain available when finer distinctions are needed.
+
+The boolean `noise_mask` identifies low noise (code 7) and, in LAS 1.4 or
+later, high noise (code 18). `metadata.json` reports counts by original code
+and group. Noise points remain in the saved points and elevation previews,
+so callers can examine or filter them in a separate validation step without
+changing the existing extraction and wrapping behavior. For example:
+
+```python
+with numpy.load("aerial_preview/points.npz") as scan:
+    bridge_points = scan["points"][scan["classification_group"] == 3]
+    noise_points = scan["points"][scan["noise_mask"]]
+```
+
+Each colored preview cell uses the category of the highest return assigned to
+that cell. Empty cells stay blank, and categories are not interpolated. A
+feature can be hidden by a higher return in the same cell, so the previews do
+not replace the full point data. ZIP inputs and LAS/LAZ containing only codes 0
+and 1 use the elevation-only preview. The existing surface generator can filter
+original LAS codes with `--classes`; the grouped categories prepare the data
+for other wrapping procedures.
+
 Python callers can import `load_scan` and access the array directly, or reload a
 saved array with `numpy.load("aerial_preview/points.npz")["points"]`.
+
+## Overlay contours on a terrain GeoTIFF
+
+The separate terrain preview accepts a LiDAR scan and a georeferenced elevation
+raster. Install the optional raster dependency, then run:
+
+```sh
+python -m pip install -r requirements-terrain.txt
+python lidar_terrain.py /path/to/aerial.laz /path/to/terrain.tif --output-dir ./terrain_preview
+```
+
+The command reprojects the raster to the LiDAR preview grid and uses bilinear
+resampling. Both inputs need a horizontal CRS. Use `--source-crs` to assign
+one to a LiDAR scan without a CRS. The raster must contain valid data within
+the LiDAR footprint. Missing raster cells remain missing instead of being
+filled with elevation values.
+
+For a multiband raster the command selects a band named `idw`, then `mean`.
+Use `--band N` to select a different one-based band index. A single-band raster
+is selected automatically. Other multiband rasters require `--band`. The
+selected band should represent terrain elevations. Scale and offset metadata
+are applied to the raster values. Raster vertical units are recorded when
+provided and otherwise remain unspecified.
+
+| File | Contents |
+| --- | --- |
+| `terrain_contour.png` | LiDAR elevation heatmap and contours over a grayscale view of the terrain raster. |
+| `terrain.npz` | One-dimensional `x` and `y` axes and aligned `lidar_z` and `terrain` grids. X, Y, and LiDAR Z use metres; terrain values use the raster band's units. Missing grid values are NaN. |
+| `terrain_metadata.json` | Raster CRS, bounds, dimensions, band descriptions, units, nodata, scales and offsets, selected band, and preview coverage. |
+
+The TIFF and LiDAR may have different horizontal coordinate systems. The plot
+compares their locations, and does not convert between vertical datums. The
+terrain preview is optional and the existing preprocessing command remains
+available independently.
 
 ## Generate the shrink-wrap surface
 
