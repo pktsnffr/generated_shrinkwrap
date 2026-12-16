@@ -174,3 +174,48 @@ python -m unittest discover -s tests -v
 ```
 
 December 5, 2026
+
+## Classify LiDAR using a GeoTIFF and OpenStreetMap
+
+```sh
+python lidar_preprocess.py /path/to/scan.laz --output-dir ./scan_preprocessed
+python lidar_osm_align.py /path/to/scan.laz /path/to/raster.tif --output-dir ./aligned
+python lidar_surface.py ./scan_preprocessed/points.npz --output-dir ./scan_surface
+```
+
+Both inputs need a CRS. The alignment step queries the OpenStreetMap map API
+for the TIF bounds; use `--osm-xml /path/to/osm_raw.xml` to repeat offline.
+The map API supports small extents and may reject large or dense requests.
+
+- `classified_points.npz` holds source-coordinate `points`, the original LAS
+  `classification`, and a many-to-many mapping to the ordered features in
+  `osm_features.geojson`. For point `i`, look up indices in
+  `osm_feature_indices[osm_offsets[i]:osm_offsets[i+1]]`; each corresponding
+  GeoJSON feature contains its OSM ID and full tags. Overlapping classifications
+  are preserved, and an empty range means no match.
+- `classified_contour.png` plots the TIF's `idw` band (or first band) as
+  contours, with matched LiDAR cells colored by OSM type and subtype. A cell
+  with multiple matches displays one prioritized label; all matches remain in
+  the NPZ. The TIF must contain elevation values for these to be elevation contours.
+- `aligned_grid.npz` contains point counts and OSM tag-key masks on the TIF
+  grid; the input TIF remains the source of raster values.
+- `alignment_metadata.json` records CRS, affine transform, source details,
+  match counts, proximity distances and overlap checks. `osm_raw.xml` preserves
+  the map API response.
+
+Point associations are 2D: polygons use containment, lines use a 2 m buffer
+and mapped points use a 1 m buffer in a local UTM CRS. Change the latter two
+with `--line-buffer` and `--point-buffer`. These distances are association
+rules, not mapped road widths; stacked roads, bridges, building footprints and
+underground features can overlap ground returns in XY. The original LAS classes
+are retained and are not rewritten as OSM types. Complete multipolygon and
+boundary relations are supported; missing or unsupported relations are counted
+as skipped and retained in raw XML. Feature tags such as `bridge`, `layer`,
+`highway`, and `footway` remain available even when the preview shows only a
+single label. The input TIF and LAS may have unknown vertical units and datums.
+A shared grid alone does not measure physical alignment accuracy.
+
+The pilot visualization is [classified contour](examples/classified-contour.png).
+Its TIF is a six-band LiDAR elevation-statistics raster, not aerial imagery.
+OSM data © OpenStreetMap contributors, available under the ODbL:
+https://www.openstreetmap.org/copyright.
