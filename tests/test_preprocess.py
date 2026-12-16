@@ -14,6 +14,8 @@ import numpy as np
 import shapefile
 from pyproj import CRS, Transformer
 
+from lidar_preprocess import make_preview
+
 
 COMMAND = Path(__file__).resolve().parents[1] / "lidar_preprocess.py"
 METERS_PER_UNIT = {"m": 1.0, "ft": 0.3048, "us-ft": 1200 / 3937, "source": 1.0}
@@ -150,6 +152,91 @@ class PreprocessTests(unittest.TestCase):
         )
         np.testing.assert_allclose(feet_xy * METERS_PER_UNIT["ft"], xy, atol=1e-8, rtol=0)
         np.testing.assert_allclose(feet_elevations * METERS_PER_UNIT["ft"], elevations, atol=1e-9, rtol=0)
+
+    def test_las_and_laz_classifications_prepare_aligned_groups_and_noise(self):
+        columns, rows = np.meshgrid(np.arange(12), np.arange(12))
+        points = np.column_stack((columns.ravel(), rows.ravel(), columns.ravel() + rows.ravel())).astype(float)
+        codes = np.resize(np.array([0, 1, 2, 3, 4, 5, 6, 7, 9, 17, 18, 20], dtype=np.uint8), len(points))
+        expected_groups = np.resize(np.array([0, 0, 1, 4, 4, 4, 5, 6, 2, 3, 6, 7], dtype=np.uint8), len(points))
+        for suffix in ("las", "laz"):
+            with self.subTest(suffix=suffix):
+                scan = laspy.LasData(laspy.LasHeader(point_format=6, version="1.4"))
+                scan.x, scan.y, scan.z = points.T
+                scan.classification = codes
+                source = self.folder / f"classified.{suffix}"
+                scan.write(source, do_compress=(suffix == "laz"))
+                self.output = self.folder / f"output_{suffix}"
+                result = self.run_preprocess(source)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with np.load(self.output / "points.npz", allow_pickle=False) as data:
+                    np.testing.assert_array_equal(data["points"], points)
+                    np.testing.assert_array_equal(data["classification"], codes)
+                    np.testing.assert_array_equal(data["classification_group"], expected_groups)
+                    np.testing.assert_array_equal(data["noise_mask"], np.isin(codes, (7, 18)))
+                metadata = json.loads((self.output / "metadata.json").read_text())
+                self.assertTrue(metadata["classification"]["available"])
+                self.assertEqual(metadata["classification"]["codes"]["17"], int(np.sum(codes == 17)))
+                self.assertEqual(metadata["classification"]["groups"]["3"]["name"], "bridge deck")
+                self.assertEqual(metadata["classification"]["noise_point_count"], int(np.isin(codes, (7, 18)).sum()))
+                for name in ("contour.png", "classification_contour.png", "classification.png"):
+                    self.assertTrue((self.output / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_unclassified_las_and_zip_use_elevation_only_previews(self):
+        points = np.array([(x, y, x + y) for y in range(8) for x in range(8)], dtype=float)
+        scan = laspy.LasData(laspy.LasHeader(point_format=6, version="1.4"))
+        scan.x, scan.y, scan.z = points.T
+        scan.classification = np.resize([0, 1], len(points))
+        source = self.folder / "unclassified.las"
+        scan.write(source)
+        result = self.run_preprocess(source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        metadata = json.loads((self.output / "metadata.json").read_text())
+        self.assertFalse(metadata["classification"]["available"])
+        with np.load(self.output / "points.npz", allow_pickle=False) as data:
+            self.assertFalse(data["noise_mask"].any())
+            self.assertFalse(data["classification_group"].any())
+        self.assertTrue((self.output / "contour.png").is_file())
+        self.assertFalse((self.output / "classification.png").exists())
+        self.assertFalse((self.output / "classification_contour.png").exists())
+
+        source = self.folder / "unclassified.zip"
+        with ZipFile(source, "w") as archive:
+            archive.writestr("points.geojson", json.dumps({
+                "type": "MultiPoint", "coordinates": [[-105 + x / 10000, 40 + y / 10000, x + y]
+                                                        for y in range(8) for x in range(8)],
+            }))
+        self.output = self.folder / "zip_output"
+        result = self.run_preprocess(source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        metadata = json.loads((self.output / "metadata.json").read_text())
+        self.assertEqual(metadata["classification"]["reason"], "no classification field")
+        self.assertFalse((self.output / "classification.png").exists())
+
+    def test_older_las_user_defined_codes_do_not_become_bridge_or_high_noise(self):
+        points = np.array([(x, y, x + y) for y in range(8) for x in range(8)], dtype=float)
+        scan = laspy.LasData(laspy.LasHeader(point_format=3, version="1.2"))
+        scan.x, scan.y, scan.z = points.T
+        codes = np.resize([2, 7, 17, 18], len(points))
+        scan.classification = codes
+        source = self.folder / "legacy.las"
+        scan.write(source)
+        result = self.run_preprocess(source)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with np.load(self.output / "points.npz", allow_pickle=False) as data:
+            np.testing.assert_array_equal(data["classification_group"], np.resize([1, 6, 7, 7], len(points)))
+            np.testing.assert_array_equal(data["noise_mask"], codes == 7)
+
+    def test_classification_preview_uses_highest_point_and_leaves_empty_cells(self):
+        points = np.array([
+            (0, 0, 1), (0, 0, 3), (0, 0, 3),
+            (10, 0, 1), (0, 10, 2), (10, 10, 4),
+        ], dtype=float)
+        preview = make_preview(points, grid_size=8)
+        self.assertEqual(preview.sample_indices[0, 0], 1)
+        self.assertEqual(preview.sample_indices[0, -1], 3)
+        self.assertEqual(preview.sample_indices[-1, 0], 4)
+        self.assertEqual(preview.sample_indices[-1, -1], 5)
+        self.assertEqual(preview.sample_indices[4, 4], len(points))
 
     def test_laz_converts_survey_foot_xyz_and_uses_larger_default_grid(self):
         source_xy_crs = CRS.from_epsg(2227)
