@@ -704,7 +704,9 @@ def _write_classification_png(path, preview, units: ContourUnits, groups, *, sho
 
 def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int = DEFAULT_GRID_SIZE,
                levels: int = 8, elevation_field: str | None = None, source_crs: str | CRS | None = None,
-               z_unit: str | None = None, xy_unit: str | None = None, units: str = "native") -> dict:
+               z_unit: str | None = None, xy_unit: str | None = None, units: str = "native",
+               osm: bool = False, osm_xml: str | Path | None = None,
+               osm_line_buffer: float = 2.0, osm_point_buffer: float = 1.0) -> dict:
     """Write the point-array, source metadata and contour preview. Return the metadata."""
     if units not in CONTOUR_UNITS:
         raise ValueError("Choose contour units of native, m, ft, or us-ft.")
@@ -712,12 +714,22 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
     scan = load_scan(input_path, elevation_field, source_crs=source_crs, z_unit=z_unit, xy_unit=xy_unit)
     classification = _classification_summary(scan)
     filenames = ("points.npz", "metadata.json", "contour.geojson", "contour.png")
+    if osm or osm_xml is not None:
+        filenames += ("osm_raw.xml", "osm_features.geojson")
     if classification["available"]:
         filenames += ("classification_contour.png", "classification.png")
     for name in filenames:
         path = output_dir / name
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
+
+    osm_result = None
+    if osm or osm_xml is not None:
+        from lidar_infrastructure import classify_scan
+        osm_result = classify_scan(scan, osm_xml, osm_line_buffer, osm_point_buffer)
+        scan.attributes['infrastructure_class'] = osm_result[0]
+        scan.attributes['osm_offsets'] = osm_result[1]
+        scan.attributes['osm_feature_indices'] = osm_result[2]
 
     preview = make_preview(scan.points, grid_size, levels)
     display = _contour_units(scan, units)
@@ -741,6 +753,7 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         "xml_metadata": scan.xml_metadata,
         "warnings": scan.warnings,
         "classification": classification,
+        "infrastructure": osm_result[5] if osm_result else None,
         "contour": {
             "grid_size": preview.grid_size,
             "levels": (preview.levels / display.metres_per_z).tolist(),
@@ -755,6 +768,9 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
     with TemporaryDirectory(dir=output_dir) as stage:
         stage = Path(stage)
         np.savez_compressed(stage / "points.npz", points=scan.points, **scan.attributes)
+        if osm_result is not None:
+            (stage / "osm_raw.xml").write_bytes(osm_result[4])
+            (stage / "osm_features.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": osm_result[3]}), encoding="utf-8")
         (stage / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                             encoding="utf-8")
         (stage / "contour.geojson").write_text(json.dumps(contours, allow_nan=False) + "\n", encoding="utf-8")
@@ -783,12 +799,18 @@ def main(argv: list[str] | None = None) -> int:
                         help="Contour units (native by default, ft is international feet)")
     parser.add_argument("--z-unit", choices=LENGTH_UNITS, help="Input elevation unit override")
     parser.add_argument("--xy-unit", choices=LENGTH_UNITS, help="Input XY unit for data without a horizontal CRS")
+    parser.add_argument("--osm", action="store_true", help="Fetch OSM once for the scan footprint")
+    parser.add_argument("--osm-xml", type=Path, help="Reuse a saved OSM map API XML response; avoids network access")
+    parser.add_argument("--osm-line-buffer", type=float, default=2.0, help="Line association distance in metres")
+    parser.add_argument("--osm-point-buffer", type=float, default=1.0, help="Point association distance in metres")
     args = parser.parse_args(argv)
     output = args.output_dir or args.input.with_name(f"{args.input.stem}_preprocessed")
     try:
         metadata = preprocess(args.input, output, grid_size=args.grid_size, levels=args.levels,
                               elevation_field=args.elevation_field, source_crs=args.source_crs,
-                              z_unit=args.z_unit, xy_unit=args.xy_unit, units=args.units)
+                              z_unit=args.z_unit, xy_unit=args.xy_unit, units=args.units,
+                              osm=args.osm, osm_xml=args.osm_xml, osm_line_buffer=args.osm_line_buffer,
+                              osm_point_buffer=args.osm_point_buffer)
     except (ValueError, OSError, EOFError, RuntimeError, ProjError, BadZipFile, laspy.errors.LaspyException) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Imported {metadata['point_count']:,} points and wrote "

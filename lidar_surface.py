@@ -389,9 +389,9 @@ def make_surface(points: FloatArray, *, resolution: int = DEFAULT_RESOLUTION,
     return surface
 
 
-def _write_stl(path: Path, surface: Surface, origin: tuple[float, float, float]):
+def _write_stl(path: Path, surface: Surface, origin: tuple[float, float, float], *, protect=False):
     """Write upward triangles using the lower-left to upper-right diagonal."""
-    xs, ys, zs = stl_coordinates(surface.x, surface.y, surface.z, origin, protect=surface.side_wrap is not None)
+    xs, ys, zs = stl_coordinates(surface.x, surface.y, surface.z, origin, protect=surface.side_wrap is not None or protect)
     count = 2 * (len(xs) - 1) * (len(ys) - 1)
     with path.open("wb") as stream:
         stream.write(b"Topo Shrinko heightfield | local XYZ in metres".ljust(80, b" "))
@@ -542,7 +542,8 @@ def _preview_main(argv):
 def generate_surface(input_path: str | Path, output_dir: str | Path, *,
                      resolution: int = DEFAULT_RESOLUTION, tension: float = DEFAULT_TENSION,
                      stiffness: float = DEFAULT_STIFFNESS, stretch: float = DEFAULT_STRETCH,
-                     classes: tuple[int, ...] | None = None, side_suction: float = DEFAULT_SIDE_SUCTION) -> dict:
+                     classes: tuple[int, ...] | None = None, side_suction: float = DEFAULT_SIDE_SUCTION,
+                     osm_refine: bool = False) -> dict:
     """Generate a surface from points.npz and return its JSON metadata."""
     _resolution_and_controls(resolution, tension, stiffness, stretch)
     _check_side_suction(side_suction)
@@ -559,6 +560,20 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
     points, raw = _read_points(input_path, classes)
     surface = make_surface(points, resolution=resolution, tension=tension, stiffness=stiffness, stretch=stretch,
                            side_suction=side_suction, contact_points=raw)
+    osm_result = None
+    if osm_refine:
+        from lidar_osm_3d import smooth_flat_roofs
+        feature_path = input_path.parent / "osm_features.geojson"
+        metadata_path = input_path.parent / "metadata.json"
+        if not feature_path.is_file() or not metadata_path.is_file():
+            raise ValueError("OSM refinement requires osm_features.geojson and metadata.json alongside points.npz")
+        with np.load(input_path, allow_pickle=False) as archive:
+            groups = archive['classification_group'] if 'classification_group' in archive else None
+        scan_meta = json.loads(metadata_path.read_text(encoding='utf-8'))
+        contacts = raw if side_suction else points
+        if classes is not None and not side_suction:
+            raise ValueError("OSM refinement with --classes requires side suction to preserve all point contacts")
+        osm_result = smooth_flat_roofs(surface, contacts, groups, feature_path, scan_meta.get('crs_wkt') or scan_meta.get('crs'))
     origin = _mesh_origin(surface)
     metadata = {
         "schema_version": 1,
@@ -577,6 +592,8 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
         "solver": {"converged": surface.converged, "iterations": surface.iterations,
                    "normalized_residual": surface.residual, "tolerance": SOLVER_TOLERANCE},
     }
+    if osm_result is not None:
+        metadata["osm_3d_refinement"] = osm_result
     if surface.side_wrap is not None:
         metadata["parameters"]["side_suction"] = float(side_suction)
         metadata["side_wrap"] = surface.side_wrap
@@ -586,7 +603,7 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
     with TemporaryDirectory(dir=output_dir) as temporary:
         stage = Path(temporary)
         np.savez_compressed(stage / "surface.npz", x=surface.x, y=surface.y, z=surface.z)
-        metadata["triangle_count"] = _write_stl(stage / "surface.stl", surface, origin)
+        metadata["triangle_count"] = _write_stl(stage / "surface.stl", surface, origin, protect=osm_refine)
         _write_preview(stage / "surface.png", surface)
         (stage / "surface_metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                                     encoding="utf-8")
@@ -621,12 +638,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--side-suction", type=float, default=DEFAULT_SIDE_SUCTION,
                         help=f"Side tightening strength, 0 to disable, 1 for full pull (default: {DEFAULT_SIDE_SUCTION})")
     parser.add_argument("--classes", type=_parse_classes, help="LAS classes for the top drape, e.g. 2,5")
+    parser.add_argument("--osm-refine", action="store_true", help="Use LiDAR-supported OSM flat-roof hints to smooth the mesh")
     args = parser.parse_args(argv)
     output = args.output_dir or args.input.with_name(f"{args.input.stem}_surface")
     try:
         metadata = generate_surface(args.input, output, resolution=args.resolution, tension=args.tension,
                                     stiffness=args.stiffness, stretch=args.stretch, classes=args.classes,
-                                    side_suction=args.side_suction)
+                                    side_suction=args.side_suction, osm_refine=args.osm_refine)
     except (ValueError, OSError, EOFError, RuntimeError, BadZipFile) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Wrapped {metadata['point_count']:,} points in {metadata['triangle_count']:,} triangles at {output}.")

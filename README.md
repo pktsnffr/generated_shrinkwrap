@@ -239,3 +239,102 @@ python -m unittest discover -s tests -v
 ```
 
 December 5, 2026
+
+## Infrastructure classification and colored STL preview
+
+OSM support is optional in the main preprocessing step. For a small scan,
+fetch the map once, then generate the normal surface from the same points:
+
+```sh
+python lidar_preprocess.py /path/to/scan.laz --osm --output-dir ./scan_preprocessed
+python lidar_surface.py ./scan_preprocessed/points.npz --output-dir ./scan_surface
+python lidar_classified_render.py ./scan_surface/surface.stl \
+  ./scan_surface/surface_metadata.json ./scan_preprocessed/points.npz \
+  --output ./classified-surface.png --bounds 390 225 565 440
+```
+
+Remove `--bounds` for an STL with at most 100,000 triangles; bounds are local
+STL coordinates. For a crop of the supplied original example scan, see the
+[classified 3D STL render](examples/classified-surface.png). A second
+[render](examples/classified-ground-surface.png) shows the collocated
+LiDAR/TIF sample, which contains ground and noise classes but no building or
+vegetation classes. These are rendered STL triangles, with colors assigned for
+the image; STL does not store these classifications as materials. The nearest
+3D LiDAR return within 10 m supplies a triangle color; more distant triangles
+are unknown. Change this limit with `--max-distance` and optionally set
+`--vertical-exaggeration` (the example uses 1.5×). Render colors are an
+approximation, especially on steep or interpolated faces.
+
+Preprocessing uses one OSM map API request for the entire scan extent. The
+server's small-area limit applies; large scans need a suitable local extract.
+It saves `osm_raw.xml`, and `--osm-xml /path/to/osm_raw.xml` reuses that data
+without a network request. Reuse a covering extract for multiple runs; data
+are a snapshot and do not update automatically. A bounds element, when present,
+is checked against the scan. Both the LAS/LAZ and its CRS are required. Set
+`--osm-line-buffer` and `--osm-point-buffer` in metres (defaults 2 and 1) to
+control proximity matching. Polygons use containment.
+
+`points.npz` contains the original `classification` and `classification_group`
+plus `infrastructure_class`, with stable values 0 unknown, 1 ground, 2
+vegetation, 3 building, 4 road/path, 5 water, 6 bridge, 7 railway, 8 other
+structure, and 9 noise. Strong LAS classes retain precedence. Ground can be
+refined to road/path or railway, while ground under a building footprint stays
+ground; unclassified points can use OSM building, bridge, water, vegetation or
+other structure categories. An OSM footprint is an XY association and does not
+by itself establish an object's height or vertical layer. Sidewalks are grouped
+with roads/paths. Full OSM tags and IDs are retained in `osm_features.geojson`;
+for point `i`, indices into that file's feature list are in
+`osm_feature_indices[osm_offsets[i]:osm_offsets[i+1]]`. `metadata.json`
+records class counts, source, association distances and skipped relations.
+Incomplete and unsupported relations remain in the raw XML. The original LAS
+classes and all overlapping feature matches remain available.
+
+To inspect a collocated GeoTIFF alongside the same OSM data, the separate
+`lidar_osm_align.py` command remains available; use `--osm-xml` to reuse the
+saved response. It writes raster-aligned masks and a contour. The TIF must
+contain elevation data for its contours to represent elevation.
+
+OSM data © OpenStreetMap contributors, available under the ODbL:
+https://www.openstreetmap.org/copyright.
+
+## Optional OSM 3D roof refinement
+
+After preprocessing with `--osm` or `--osm-xml`, the surface command can use
+[OSM Simple 3D Buildings tags](https://wiki.openstreetmap.org/wiki/3D_tagging):
+
+```sh
+python lidar_surface.py ./scan_preprocessed/points.npz --osm-refine \
+  --resolution 128 --side-suction 0 --output-dir ./refined_surface
+```
+
+The preprocessed `osm_features.geojson` and `metadata.json` must remain beside
+`points.npz`. The optional step looks for `building` or `building:part` with
+`roof:shape=flat`. It fits a shallow plane to upper LiDAR returns, verifies
+support and checks a parseable OSM `height` against local LiDAR ground when
+available. It rejects raised `min_height` parts, unsupported, small, noisy or
+conflicting features. It only lowers interior grid vertices when the exact
+triangle heights remain above all contact returns, and keeps a change only if
+its roof plane residual variation decreases. It verifies both full-precision
+and rounded STL clearance; results and skipped reasons are in
+`surface_metadata.json`. Numeric OSM heights never replace scan elevations.
+If `--classes` is used, side suction must remain enabled so all returns constrain
+refinement. For classification, parseable `height` and `min_height` can bound
+unclassified points when enough LiDAR ground returns provide a local base;
+strong LAS classes remain unchanged. Other 3D tags are preserved, not converted
+into invented heights or roof geometry.
+
+A lower `--resolution` yields fewer triangles but can smooth away real detail;
+this is grid simplification, not adaptive mesh decimation. The shrink-wrap is a
+single-valued heightfield and cannot represent walls, overhangs or underpasses.
+It envelopes the returns and is not a guarantee of accurate surface geometry.
+The included original scan has one explicit flat roof: at 128 nodes per axis its
+footprint was too narrow to refine safely; at 256 nodes, LiDAR did not meet the
+flat-plane threshold. Thus the example does **not** establish an OSM smoothing
+gain. The 128-node run generated 32,258 triangles versus 130,050 at 256 nodes
+(with side suction off); its [colored STL preview](examples/osm-3d-simplified.png)
+is an illustration of resolution reduction, not an accuracy benchmark. Validate
+with independent surfaces or held-out LiDAR. Elevation unit, datum, temporal and
+horizontal alignment must be checked before relying on height comparisons.
+
+See [open 3D data options](docs/open-3d-data.md) for candidate complementary
+sources and their limitations.
