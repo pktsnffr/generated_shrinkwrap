@@ -10,85 +10,48 @@ exports, and the resulting shrink-wrap STL.
 
 ![Orthographic view of a small LiDAR surface crop with three raised structures and surrounding terrain](examples/surface-stl-preview.png)
 
-## Generate a footprint-guided surface and volume
+## Generate LiDAR roofs and supported footprint walls
 
-Install `requirements.txt`, then run:
+`lidar_pipeline.py` now samples roof heights from LiDAR instead of flattening
+building regions. Microsoft outlines constrain vertical sidewalls; disjoint OSM
+outlines remain a fallback. A footprint needs elevated LiDAR coverage and lower
+classified-ground density inside than in its local ring (a geometric floor-shadow
+proxy). A footprint alone cannot create a building.
 
 ```sh
-python lidar_pipeline.py /path/to/scan.laz --ms-cache ./building-cache \
-  --output-dir ./model --render --difference-map
+python lidar_pipeline.py scan.laz --terrain terrain.tif --ms-cache building-cache \
+  --resolution 80 --tightness 0.85 --refinement 2 --render --difference-map \
+  --output-dir model
 ```
 
-By default the pipeline fetches Microsoft Global ML Building Footprints and
-OSM data for the scan location, builds the surface and an air volume with 10 m
-clearance, and omits classification images. The Microsoft tile can be hundreds
-of megabytes; `--ms-cache` reuses downloads, and `--osm-xml` reuses an OSM
-snapshot. If Microsoft download fails, the pipeline warns and uses OSM as a
-backup. If live OSM access fails but Microsoft succeeds, the pipeline continues
-with Microsoft data and warns that OSM fallback was unavailable. `--classification-previews` opts in to classification images and the
-building overlay; `--render` produces the 3D STL preview and automatically crops
-large meshes to keep rendering practical. Use `--render-bounds XMIN YMIN XMAX
-YMAX` to select a crop in STL-local metres. The main outputs are
-`model/surface/surface.stl` and `model/volume/volume.stl`. The [3D example
-preview](examples/footprint-guided-surface.png) shows a crop of the earlier
-LiDAR scan using Microsoft footprints; OSM © OpenStreetMap contributors.
+Roof samples retain spatial height variation. A narrow collar merges nearby
+geometry into the wall base. Other features are regularized on a bounded grid,
+isolated spikes are suppressed, and complex compact residual components use
+ellipsoidal approximations. This deliberately trades small features and exact
+point contact for simpler geometry; original returns remain in `points.npz`.
+Faces render in neutral gray; only vertices receive height colors. Classification
+images remain optional. The legacy `lidar_surface.py` command is available for
+comparison with the earlier conservative contact envelope.
 
-The scan must contain classified ground points for the footprint path. It uses
-Microsoft footprint edges first and only disjoint OSM building footprints as
-fallback. It estimates ground from LiDAR ground points; a building needs at
-least four non-ground, non-noise, non-vegetation LiDAR returns at least 2 m
-above that ground, spanning at least 5% of the footprint bounding box. A flat
-roof is set to the maximum qualifying return, and its footprint edges become
-vertical walls. Polygons touching the scan boundary, overlapping selected
-footprints or lacking enough LiDAR support are skipped and recorded in surface
-metadata. Outside supported footprints, non-noise LiDAR returns, including
-vegetation and unlisted features, constrain an adaptive terrain triangulation.
-Local high returns seed vertices and the mesh is refined or raised to cover the
-remaining returns while preserving the building boundaries. The ground seed uses
-the lowest classified-ground return in each coarse cell to reduce filling of
-depressions; all non-noise returns remain constraints on the final surface.
-These steps alter geometry, not the source LiDAR classification. This can require
-many more triangles and still interpolates between observations. To prevent STL
-float32 rounding from moving a wall across a nearby return, each footprint may
-be expanded by at most 1 mm; the code chooses an offset with as few nearby
-returns as possible and reports the offsets and any remaining boundary conflicts
-in surface metadata. The air volume is checked for closed, consistently wound
-edges. The surface metadata also reports generated roof, wall, and
-terrain/other-feature triangle counts; those counts are not point classifications.
+Tightness (0–1) controls smoothing, roof sample blending and the merge collar;
+refinement (1 or 2) multiplies the grid resolution. Larger tightness follows more
+local variation. Roof detail, canopy undersides and overhangs are limited by the
+available returns and the top-surface representation. Closed paired edges do
+not establish absence of self-intersection. Inspect the difference map and the
+angled scan reference before accepting a model. Geographic corner annotations
+identify latitude and longitude in WGS84 on contour images.
 
-`--difference-map` compares every input return with the actual exported STL at
-the same XY coordinate and writes a map, a gridded summary, per-point signed
-differences and statistics in `model/difference/`. The left map panel highlights
-returns above the STL, which can indicate lost features; the right panel shows
-returns below the top surface. Returns below a roof, wall hits, and vegetation
-under a canopy can legitimately fall below the top surface, so neither panel is
-a 3D nearest-distance or completeness measurement. Classified noise is omitted
-from the map and summary but remains in the per-point file, aligned by input
-point index. White map cells have no matched non-noise returns, and color scales
-are clipped to the 99th percentile of populated cells. You can also run
-`python lidar_difference.py points.npz surface.stl surface_metadata.json
---output-dir comparison` using matching inputs from an existing run.
+Use the current LAZ/TIF pair named in the validation gallery for future tests.
+After preprocessing and the TIF overlay, regenerate the full gallery with:
 
-The [uploaded ground-only scan difference map](examples/lidar-difference-uploaded.png)
-and [building-rich example difference map](examples/lidar-difference-building.png)
-show both sides of the comparison. On the ground-only scan 40,163 of 669,010
-non-noise returns were more than 1 m below the top surface, despite no returns
-more than 10 cm above it. A second uploaded scan produced 16 Microsoft-guided
-buildings; its [difference map](examples/lidar-difference-new-scan.png) and
-[3D surface](examples/lidar-new-scan-surface.png) show the surrounding features.
-In the earlier building-rich example, many returns below the
-top surface include ground beneath roofs; other gaps can be overwrap. The
-[building-rich 3D crop](examples/lidar-retained-surface.png) shows that retaining
-nearby returns can still produce irregular triangles next to building walls.
+```sh
+python lidar_compare.py model/preprocessed --output-dir comparison \
+  --terrain-output model/terrain --readme README.md
+```
 
-This remains a simplified top surface: its flat roofs and interpolation can
-overwrap lower returns, and it cannot reconstruct overhangs, undersides or
-individual features hidden by another surface at the same XY. Unclassified
-returns may include objects other than roofs. Microsoft/OSM footprints can be
-offset or outdated; the result is not an independently verified reconstruction.
-Review the difference map and unmatched-point count. The scan's XY projection
-and vertical units/datum must be suitable before interpreting sizes or air
-volumes.
+The comparison runner includes every generated test PNG in the README and replaces
+its gallery on subsequent runs. The historical examples below retain earlier
+methods and datasets; use the current gallery at the end for this implementation.
 
 ## Run preprocessing
 
@@ -469,3 +432,68 @@ or erroneous footprints and height estimates. See the [dataset repository](https
 and [CDLA-Permissive-2.0 license](https://cdla.dev/permissive-2-0/); OSM data
 is © OpenStreetMap contributors. Neither footprint source supplies measured
 building-side geometry for the STL.
+
+<!-- roof-validation:start -->
+## Current roof and wall validation
+
+Validation inputs: `64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz` and `991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif`. Use this pair for future visual comparisons. Gray faces carry height-colored vertices. The angled reference supplied with the request is qualitative only.
+
+### Tightness 0.35, refinement 1
+
+![t0.35-r1 vertices](examples/roof-validation/t0.35-r1-vertices.png)
+
+![t0.35-r1 detail](examples/roof-validation/t0.35-r1-detail.png)
+
+![t0.35-r1 top-view](examples/roof-validation/t0.35-r1-top-view.png)
+
+![t0.35-r1 difference](examples/roof-validation/t0.35-r1-difference.png)
+
+### Tightness 0.35, refinement 2
+
+![t0.35-r2 vertices](examples/roof-validation/t0.35-r2-vertices.png)
+
+![t0.35-r2 detail](examples/roof-validation/t0.35-r2-detail.png)
+
+![t0.35-r2 top-view](examples/roof-validation/t0.35-r2-top-view.png)
+
+![t0.35-r2 difference](examples/roof-validation/t0.35-r2-difference.png)
+
+### Tightness 0.85, refinement 1
+
+![t0.85-r1 vertices](examples/roof-validation/t0.85-r1-vertices.png)
+
+![t0.85-r1 detail](examples/roof-validation/t0.85-r1-detail.png)
+
+![t0.85-r1 top-view](examples/roof-validation/t0.85-r1-top-view.png)
+
+![t0.85-r1 difference](examples/roof-validation/t0.85-r1-difference.png)
+
+### Tightness 0.85, refinement 2
+
+![t0.85-r2 vertices](examples/roof-validation/t0.85-r2-vertices.png)
+
+![t0.85-r2 detail](examples/roof-validation/t0.85-r2-detail.png)
+
+![t0.85-r2 top-view](examples/roof-validation/t0.85-r2-top-view.png)
+
+![t0.85-r2 difference](examples/roof-validation/t0.85-r2-difference.png)
+
+### LiDAR contour
+
+![LiDAR contour](examples/roof-validation/lidar-contour.png)
+
+### LiDAR and TIF contour with WGS84 corner coordinates
+
+![Terrain contour](examples/roof-validation/terrain-contour.png)
+
+![Two tightness and refinement levels](examples/roof-validation/comparison.png)
+
+| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below |
+|---|---|---|---|---|---|
+| 0.35 | 1 | 25456 | 132 | 531145 | 1973184 |
+| 0.35 | 2 | 74820 | 133 | 485597 | 1725362 |
+| 0.85 | 1 | 25456 | 132 | 454147 | 2032182 |
+| 0.85 | 2 | 74820 | 133 | 402795 | 1577807 |
+
+Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.
+<!-- roof-validation:end -->

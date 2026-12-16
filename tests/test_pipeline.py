@@ -27,7 +27,7 @@ class PipelineTests(unittest.TestCase):
     def test_pipeline_difference_is_opt_in(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch('lidar_pipeline.preprocess',return_value={'warnings':[]}), \
-             patch('lidar_pipeline.generate_surface',return_value={'triangle_count':1}), \
+             patch('lidar_roof_surface.generate_wall_surface',return_value={'triangle_count':1}), \
              patch('lidar_pipeline.generate_volume',return_value={}), \
              patch('lidar_difference.difference_map') as compare:
             run('scan.laz',Path(tmp)/'default')
