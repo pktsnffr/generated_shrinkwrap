@@ -475,7 +475,12 @@ def _render_preview(path, triangles):
         "topo", ["#24475c", "#3f7e86", "#79aa98", "#cdd2a4", "#f0d4a4", "#fff0cf"],
     )
     normalize = Normalize(low[2], high[2])
-    colors = cmap(normalize(triangles[:, :, 2].mean(axis=1)))
+    # Use a common roof elevation for both halves of a vertical wall quad.
+    # Coloring each triangle by its mean height creates false diagonal stripes.
+    color_height = triangles[:, :, 2].mean(axis=1)
+    vertical = np.abs(normals[:, 2]) <= 1e-8 * normal_length
+    color_height[vertical] = triangles[vertical, :, 2].max(axis=1)
+    colors = cmap(normalize(color_height))
     colors[:, :3] *= brightness[:, None]
 
     figure = Figure(figsize=(10, 6), facecolor="#f5f7fa")
@@ -539,6 +544,68 @@ def _preview_main(argv):
     return 0
 
 
+def _write_footprint_stl(path, vertices, faces, origin):
+    local=(vertices-np.asarray(origin)).astype(np.float32)
+    with path.open('wb') as stream:
+        stream.write(b'Topo Shrinko footprint surface; local XYZ metres'.ljust(80,b' '))
+        stream.write(struct.pack('<I',len(faces)))
+        for start in range(0,len(faces),100000):
+            write_stl_facets(stream,local[faces[start:start+100000]])
+    return len(faces)
+
+
+def _write_footprint_preview(path, vertices, faces):
+    from matplotlib.collections import PolyCollection
+    triangles=vertices[faces]
+    xy=triangles[:,:,:2]
+    cross=(xy[:,1,0]-xy[:,0,0])*(xy[:,2,1]-xy[:,0,1])-(xy[:,1,1]-xy[:,0,1])*(xy[:,2,0]-xy[:,0,0])
+    keep=cross>1e-12
+    figure=Figure(figsize=(8,6),layout='constrained');FigureCanvasAgg(figure);ax=figure.subplots()
+    poly=PolyCollection(xy[keep],array=triangles[keep,:,2].mean(axis=1),cmap='terrain',edgecolors='none')
+    ax.add_collection(poly);ax.autoscale_view();ax.set_aspect('equal');ax.ticklabel_format(useOffset=False)
+    ax.set(title='LiDAR-supported footprint surface',xlabel='X (m)',ylabel='Y (m)')
+    figure.colorbar(poly,ax=ax,label='Elevation (m)');figure.savefig(path,dpi=140)
+
+
+def _footprint_surface(input_path, output_dir, raw, resolution):
+    from lidar_building_mesh import load_footprints, footprint_mesh
+    with np.load(input_path,allow_pickle=False) as archive:
+        groups=archive['classification_group'] if 'classification_group' in archive else None
+    if groups is None or groups.shape != (len(raw),):
+        raise ValueError('Footprint surface requires aligned LiDAR classification groups')
+    ground=raw[groups==1]
+    if len(ground)<3:
+        raise ValueError('Footprint surface requires classified LiDAR ground returns')
+    metadata_file=input_path.parent/'metadata.json'
+    if not metadata_file.is_file():raise ValueError('Footprint surface needs preprocessing metadata.json')
+    scan_meta=json.loads(metadata_file.read_text())
+    crs=scan_meta.get('crs_wkt') or scan_meta.get('crs')
+    if not crs:raise ValueError('Footprint surface needs a known CRS')
+    low=ground[:,:2].min(axis=0);high=ground[:,:2].max(axis=0)
+    loaded=load_footprints(input_path.parent,crs,(low[0],low[1],high[0],high[1]))
+    if loaded is None:return None
+    features,stats=loaded
+    vertices,faces,perimeter,(x,y,z),stats=footprint_mesh(raw,groups,features,stats,resolution)
+    origin=[float(x[0]),float(y[0]),float(vertices[:,2].min())]
+    metadata={'schema_version':2,'input':input_path.name,'input_point_count':len(raw),'point_count':len(raw),
+              'units':{'x':'m','y':'m','z':'m'},'mesh_origin':origin,'mesh_boundary':'open perimeter',
+              'mesh_type':'footprint-constrained', 'triangle_count':len(faces),
+              'footprint_guidance':stats,'parameters':{'resolution':resolution},
+              'solver':{'converged':True,'method':'constrained triangulation'},
+              'notes':['Ground uses classified ground returns; roofs use LiDAR non-ground returns within footprints.',
+                       'Non-ground features outside selected footprints are filtered; roof elevations are the maximum supported return, not measured roof planes.',
+                       'Footprints with no LiDAR height evidence are not extruded.']}
+    output_dir.mkdir(parents=True,exist_ok=True)
+    with TemporaryDirectory(dir=output_dir) as temporary:
+        stage=Path(temporary)
+        np.savez_compressed(stage/'surface.npz',x=x,y=y,z=z,vertices=vertices,faces=faces,perimeter=perimeter)
+        _write_footprint_stl(stage/'surface.stl',vertices,faces,origin)
+        _write_footprint_preview(stage/'surface.png',vertices,faces)
+        (stage/'surface_metadata.json').write_text(json.dumps(metadata,indent=2,allow_nan=False)+'\n')
+        for name in ('surface.npz','surface.stl','surface.png','surface_metadata.json'):(stage/name).rename(output_dir/name)
+    return metadata
+
+
 def generate_surface(input_path: str | Path, output_dir: str | Path, *,
                      resolution: int = DEFAULT_RESOLUTION, tension: float = DEFAULT_TENSION,
                      stiffness: float = DEFAULT_STIFFNESS, stretch: float = DEFAULT_STRETCH,
@@ -558,6 +625,10 @@ def generate_surface(input_path: str | Path, output_dir: str | Path, *,
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
     points, raw = _read_points(input_path, classes)
+    if classes is None and not osm_refine:
+        if (input_path.parent / 'microsoft_buildings.geojson').is_file() or (input_path.parent / 'osm_features.geojson').is_file():
+            result=_footprint_surface(input_path,output_dir,raw,resolution)
+            if result is not None:return result
     surface = make_surface(points, resolution=resolution, tension=tension, stiffness=stiffness, stretch=stretch,
                            side_suction=side_suction, contact_points=raw)
     osm_result = None
