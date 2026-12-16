@@ -338,3 +338,49 @@ horizontal alignment must be checked before relying on height comparisons.
 
 See [open 3D data options](docs/open-3d-data.md) for candidate complementary
 sources and their limitations.
+
+## Microsoft building footprints in the top-down view
+
+Preprocessing can automatically locate Microsoft Global ML Building Footprints
+using the scan's coordinates and the dataset's level-9 quadkey index:
+
+```sh
+python lidar_preprocess.py scan.laz --osm --microsoft-buildings \
+  --ms-cache ./building-cache --output-dir ./scan_preprocessed
+```
+
+`--osm` is optional; use `--osm-xml` to reuse an OSM snapshot. The Microsoft
+step downloads the catalog and **all indexed partitions** for intersecting
+quadkeys, then filters polygons to the scan bounds. A 100 m search margin can
+include an adjacent tile when a scan is near a tile edge. Downloads are cached
+by URL when `--ms-cache` is supplied; partitions may be hundreds of megabytes.
+Omitting the cache uses temporary files. Excessively large areas, unknown CRSs,
+wrapping geographic bounds or unsupported polar latitudes are rejected.
+`--ms-index` accepts a local `dataset-links.csv` or HTTPS catalog URL; the
+default is pinned to Microsoft's 2026-11-12 release for reproducibility. Update
+the index to use a newer release. Download errors fail the requested step rather
+than silently presenting incomplete results.
+
+The additional outputs are:
+
+| File | Contents |
+| --- | --- |
+| `building_topdown.png` | Microsoft footprints in blue, OSM building polygons in orange where Microsoft has no overlapping polygon, over LiDAR contours. |
+| `building_source.npz` | `x`, `y`, and `building_source[y,x]`: 0 neither source, 1 OSM, 2 Microsoft. |
+| `microsoft_buildings.geojson` | WGS84 footprint polygons intersecting the scan bounds, with original attributes, source URL and geometry-derived IDs. |
+| `points.npz` | Adds `topdown_class` and `topdown_building_source` aligned with points; source IDs use the same 0/1/2 convention. Microsoft wins where polygons overlap, OSM supplies fallback elsewhere. |
+| `metadata.json` | Microsoft catalog, queried and missing quadkeys, partition URLs, footprint count, and point-source counts. |
+
+These are top-down map associations: a footprint can label the XY location of a
+ground, vegetation or noise return as a building in `topdown_class`. Original
+LAS `classification`, `classification_group`, and 3D `infrastructure_class`
+remain unchanged. A missing Microsoft polygon is not proof that there is no
+building, even in an indexed tile. The search margin reduces edge misses but
+cannot guarantee coverage of unusually large footprints across tile boundaries.
+The derived IDs identify exact geometry, not a stable Microsoft building ID.
+
+Microsoft GlobalMLBuildingFootprints is image-derived and may contain outdated
+or erroneous footprints and height estimates. See the [dataset repository](https://github.com/microsoft/GlobalMLBuildingFootprints)
+and [CDLA-Permissive-2.0 license](https://cdla.dev/permissive-2-0/); OSM data
+is © OpenStreetMap contributors. Neither footprint source supplies measured
+building-side geometry for the STL.
