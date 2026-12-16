@@ -81,13 +81,8 @@ def map_features(data):
 
 
 def label(tags):
-    # Preserve all tags in the feature table; this is just the preview label.
-    if tags.get('highway') == 'footway' and tags.get('footway'):
-        return 'highway=footway + footway=' + tags['footway']
-    for k in ('building:part', 'building', 'highway', 'railway', 'waterway', 'bridge', 'tunnel', 'aeroway', 'power', 'man_made', 'barrier', 'amenity', 'landuse', 'natural', 'water', 'leisure', 'public_transport', 'telecom', 'pipeline', 'historic', 'emergency', 'military', 'boundary', 'route', 'shop', 'office', 'craft', 'tourism', 'healthcare', 'seamark:type', 'industrial'):
-        if k in tags:
-            return k + '=' + tags[k]
-    return 'other'
+    from lidar_infrastructure import CATEGORIES, osm_category
+    return CATEGORIES[osm_category(tags)][0]
 
 
 def classify_points(las, las_crs, features, bbox, line_buffer, point_buffer):
@@ -134,7 +129,7 @@ def preview(output, raster, src, rows, cols, inside, offsets, matches, features)
         ax.clabel(cs, fontsize=6, inline=True)
     names = [label(f['properties']['tags']) for f in features]
     # Most specific features first; each point retains all matches in the NPZ.
-    priority = lambda name: (0 if 'footway=' in name else 1 if name.startswith(('building', 'bridge', 'waterway')) else 2 if name.startswith('highway') else 3, name)
+    priority = lambda name: (('bridge', 'building', 'water', 'railway', 'road / path', 'vegetation', 'other structure', 'unknown').index(name), name)
     unique = sorted(set(names), key=priority)
     ranks = {name: i + 1 for i, name in enumerate(unique)}
     cell = np.zeros((src.height, src.width), dtype=np.int32)

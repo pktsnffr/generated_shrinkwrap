@@ -240,47 +240,59 @@ python -m unittest discover -s tests -v
 
 December 5, 2026
 
-## Classify LiDAR using a GeoTIFF and OpenStreetMap
+## Infrastructure classification and colored STL preview
+
+OSM support is optional in the main preprocessing step. For a small scan,
+fetch the map once, then generate the normal surface from the same points:
 
 ```sh
-python lidar_preprocess.py /path/to/scan.laz --output-dir ./scan_preprocessed
-python lidar_osm_align.py /path/to/scan.laz /path/to/raster.tif --output-dir ./aligned
+python lidar_preprocess.py /path/to/scan.laz --osm --output-dir ./scan_preprocessed
 python lidar_surface.py ./scan_preprocessed/points.npz --output-dir ./scan_surface
+python lidar_classified_render.py ./scan_surface/surface.stl \
+  ./scan_surface/surface_metadata.json ./scan_preprocessed/points.npz \
+  --output ./classified-surface.png --bounds 390 225 565 440
 ```
 
-Both inputs need a CRS. The alignment step queries the OpenStreetMap map API
-for the TIF bounds; use `--osm-xml /path/to/osm_raw.xml` to repeat offline.
-The map API supports small extents and may reject large or dense requests.
+Remove `--bounds` for an STL with at most 100,000 triangles; bounds are local
+STL coordinates. For a crop of the supplied original example scan, see the
+[classified 3D STL render](examples/classified-surface.png). A second
+[render](examples/classified-ground-surface.png) shows the collocated
+LiDAR/TIF sample, which contains ground and noise classes but no building or
+vegetation classes. These are rendered STL triangles, with colors assigned for
+the image; STL does not store these classifications as materials. The nearest
+3D LiDAR return within 10 m supplies a triangle color; more distant triangles
+are unknown. Change this limit with `--max-distance` and optionally set
+`--vertical-exaggeration` (the example uses 1.5×). Render colors are an
+approximation, especially on steep or interpolated faces.
 
-- `classified_points.npz` holds source-coordinate `points`, the original LAS
-  `classification`, and a many-to-many mapping to the ordered features in
-  `osm_features.geojson`. For point `i`, look up indices in
-  `osm_feature_indices[osm_offsets[i]:osm_offsets[i+1]]`; each corresponding
-  GeoJSON feature contains its OSM ID and full tags. Overlapping classifications
-  are preserved, and an empty range means no match.
-- `classified_contour.png` plots the TIF's `idw` band (or first band) as
-  contours, with matched LiDAR cells colored by OSM type and subtype. A cell
-  with multiple matches displays one prioritized label; all matches remain in
-  the NPZ. The TIF must contain elevation values for these to be elevation contours.
-- `aligned_grid.npz` contains point counts and OSM tag-key masks on the TIF
-  grid; the input TIF remains the source of raster values.
-- `alignment_metadata.json` records CRS, affine transform, source details,
-  match counts, proximity distances and overlap checks. `osm_raw.xml` preserves
-  the map API response.
+Preprocessing uses one OSM map API request for the entire scan extent. The
+server's small-area limit applies; large scans need a suitable local extract.
+It saves `osm_raw.xml`, and `--osm-xml /path/to/osm_raw.xml` reuses that data
+without a network request. Reuse a covering extract for multiple runs; data
+are a snapshot and do not update automatically. A bounds element, when present,
+is checked against the scan. Both the LAS/LAZ and its CRS are required. Set
+`--osm-line-buffer` and `--osm-point-buffer` in metres (defaults 2 and 1) to
+control proximity matching. Polygons use containment.
 
-Point associations are 2D: polygons use containment, lines use a 2 m buffer
-and mapped points use a 1 m buffer in a local UTM CRS. Change the latter two
-with `--line-buffer` and `--point-buffer`. These distances are association
-rules, not mapped road widths; stacked roads, bridges, building footprints and
-underground features can overlap ground returns in XY. The original LAS classes
-are retained and are not rewritten as OSM types. Complete multipolygon and
-boundary relations are supported; missing or unsupported relations are counted
-as skipped and retained in raw XML. Feature tags such as `bridge`, `layer`,
-`highway`, and `footway` remain available even when the preview shows only a
-single label. The input TIF and LAS may have unknown vertical units and datums.
-A shared grid alone does not measure physical alignment accuracy.
+`points.npz` contains the original `classification` and `classification_group`
+plus `infrastructure_class`, with stable values 0 unknown, 1 ground, 2
+vegetation, 3 building, 4 road/path, 5 water, 6 bridge, 7 railway, 8 other
+structure, and 9 noise. Strong LAS classes retain precedence. Ground can be
+refined to road/path or railway, while ground under a building footprint stays
+ground; unclassified points can use OSM building, bridge, water, vegetation or
+other structure categories. An OSM footprint is an XY association and does not
+by itself establish an object's height or vertical layer. Sidewalks are grouped
+with roads/paths. Full OSM tags and IDs are retained in `osm_features.geojson`;
+for point `i`, indices into that file's feature list are in
+`osm_feature_indices[osm_offsets[i]:osm_offsets[i+1]]`. `metadata.json`
+records class counts, source, association distances and skipped relations.
+Incomplete and unsupported relations remain in the raw XML. The original LAS
+classes and all overlapping feature matches remain available.
 
-The pilot visualization is [classified contour](examples/classified-contour.png).
-Its TIF is a six-band LiDAR elevation-statistics raster, not aerial imagery.
+To inspect a collocated GeoTIFF alongside the same OSM data, the separate
+`lidar_osm_align.py` command remains available; use `--osm-xml` to reuse the
+saved response. It writes raster-aligned masks and a contour. The TIF must
+contain elevation data for its contours to represent elevation.
+
 OSM data © OpenStreetMap contributors, available under the ODbL:
 https://www.openstreetmap.org/copyright.
