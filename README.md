@@ -128,6 +128,40 @@ for other wrapping procedures.
 Python callers can import `load_scan` and access the array directly, or reload a
 saved array with `numpy.load("aerial_preview/points.npz")["points"]`.
 
+## Overlay contours on a terrain GeoTIFF
+
+The separate terrain preview accepts a LiDAR scan and a georeferenced elevation
+raster. Install the optional raster dependency, then run:
+
+```sh
+python -m pip install -r requirements-terrain.txt
+python lidar_terrain.py /path/to/aerial.laz /path/to/terrain.tif --output-dir ./terrain_preview
+```
+
+The command reprojects the raster to the LiDAR preview grid and uses bilinear
+resampling. Both inputs need a horizontal CRS. Use `--source-crs` to assign
+one to a LiDAR scan without a CRS. The raster must contain valid data within
+the LiDAR footprint. Missing raster cells remain missing instead of being
+filled with elevation values.
+
+For a multiband raster the command selects a band named `idw`, then `mean`.
+Use `--band N` to select a different one-based band index. A single-band raster
+is selected automatically. Other multiband rasters require `--band`. The
+selected band should represent terrain elevations. Scale and offset metadata
+are applied to the raster values. Raster vertical units are recorded when
+provided and otherwise remain unspecified.
+
+| File | Contents |
+| --- | --- |
+| `terrain_contour.png` | LiDAR elevation heatmap and contours over a grayscale view of the terrain raster. |
+| `terrain.npz` | One-dimensional `x` and `y` axes and aligned `lidar_z` and `terrain` grids. X, Y, and LiDAR Z use metres; terrain values use the raster band's units. Missing grid values are NaN. |
+| `terrain_metadata.json` | Raster CRS, bounds, dimensions, band descriptions, units, nodata, scales and offsets, selected band, and preview coverage. |
+
+The TIFF and LiDAR may have different horizontal coordinate systems. The plot
+compares their locations, and does not convert between vertical datums. The
+terrain preview is optional and the existing preprocessing command remains
+available independently.
+
 ## Generate the shrink-wrap surface
 
 ```sh
