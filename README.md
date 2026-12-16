@@ -1,13 +1,55 @@
 # Topo Shrinko
 
-Topo Shrinko imports aerial LiDAR, previews contours, wraps the point cloud
-from above, and exports the air above the wrap as a watertight STL. The surface
-and volume stages use metre-based coordinates.
+Topo Shrinko imports aerial LiDAR and generates a surface STL and a closed
+air-volume STL. When Microsoft or OSM footprints are available, the surface
+uses footprint-aligned vertical building walls with heights supported by LiDAR.
+The surface and volume stages use metre-based coordinates.
 
 The [example data](examples/README.md) includes the test LAZ, its contour
 exports, and the resulting shrink-wrap STL.
 
 ![Orthographic view of a small LiDAR surface crop with three raised structures and surrounding terrain](examples/surface-stl-preview.png)
+
+## Generate a footprint-guided surface and volume
+
+Install `requirements.txt`, then run:
+
+```sh
+python lidar_pipeline.py /path/to/scan.laz --ms-cache ./building-cache \
+  --output-dir ./model --render
+```
+
+By default the pipeline fetches Microsoft Global ML Building Footprints and
+OSM data for the scan location, builds the surface and an air volume with 10 m
+clearance, and omits classification images. The Microsoft tile can be hundreds
+of megabytes; `--ms-cache` reuses downloads, and `--osm-xml` reuses an OSM
+snapshot. If Microsoft download fails, the pipeline warns and uses OSM as a
+backup. If live OSM access fails but Microsoft succeeds, the pipeline continues
+with Microsoft data and warns that OSM fallback was unavailable. `--classification-previews` opts in to classification images and the
+building overlay; `--render` produces the 3D STL preview. The main outputs are
+`model/surface/surface.stl` and `model/volume/volume.stl`. The [3D example
+preview](examples/footprint-guided-surface.png) shows a crop of the earlier
+LiDAR scan using Microsoft footprints; OSM © OpenStreetMap contributors.
+
+The scan must contain classified ground points for the footprint path. It uses
+Microsoft footprint edges first and only disjoint OSM building footprints as
+fallback. It estimates ground from LiDAR ground points; a building needs at
+least four non-ground, non-noise, non-vegetation LiDAR returns at least 2 m
+above that ground, spanning at least 5% of the footprint bounding box. Ground
+triangle vertices are raised where needed to cover classified ground returns;
+the maximum pre-correction deficit is reported in metadata. Its flat
+roof is set to the maximum qualifying return, and its footprint edges become
+vertical walls. Polygons touching the scan boundary, overlapping selected
+footprints or lacking enough LiDAR support are skipped and recorded in surface
+metadata. The air volume is checked for closed, consistently wound edges.
+
+This intentionally filters non-ground returns outside supported footprints;
+vegetation, unlisted buildings, partial boundary buildings, roof shape,
+overhangs and undersides can be absent or simplified. Unclassified returns may
+include objects other than roofs. Microsoft/OSM footprints can be offset or
+outdated; this is not an independently verified reconstruction or a guarantee
+that every LiDAR return is below the mesh. The scan's XY projection and vertical
+units/datum must be suitable before interpreting sizes or air volumes.
 
 ## Run preprocessing
 
@@ -88,8 +130,8 @@ layers use different coordinate systems or units.
 | `metadata.json` | Point count, metric bounds, input and output CRS, classification counts, Z conversion factors and assumptions, parsed XML, and contour settings. |
 | `contour.geojson` | Elevation isolines with an `elevation_unit` property. Georeferenced XY coordinates use WGS84 longitude and latitude. Unknown-CRS scans export local XY and need a CRS before GIS use. |
 | `contour.png` | Elevation and isoline preview with unit labels for the map axes and elevation legend. |
-| `classification_contour.png` | Highest-point classifications with elevation contour lines. Created when LAS/LAZ contains classified points. |
-| `classification.png` | Highest-point classification map with a categorical legend. Created when LAS/LAZ contains classified points. |
+| `classification_contour.png` | Highest-point classifications and contours when `--classification-previews` is requested. |
+| `classification.png` | Highest-point classification map when `--classification-previews` is requested. |
 
 The preview retains the highest point per grid cell and interpolates linearly
 inside the retained points' convex hull. It can bridge gaps and include canopy
@@ -168,17 +210,20 @@ available independently.
 python lidar_surface.py ./aerial_preview/points.npz --output-dir ./aerial_surface
 ```
 
-The first pass drapes a sheet from above. The second pass adds grid nodes
+Without footprint data, the first pass drapes a sheet from above. The second pass adds grid nodes
 across steep edges and pulls the raised shoulders toward nearby lower returns.
 Each move is limited by the exact heights of the triangles at every input
 point. The program checks all returns again against the saved grid and against
 the STL's rounded vertices before exporting. When a class filter is used, only
 the top drape follows the filter. Side suction still respects all returns.
 
-The mesh fills the rectangular XY bounds and has an open outer edge. It
-represents one height for each XY location. Multiple returns at the same XY
-stay below the top face. Overhangs and undercuts cannot be reproduced by this
-heightfield.
+When preprocessed Microsoft or OSM footprint files are present, the default
+surface uses LiDAR-supported footprint geometry as described above. The
+legacy drape is used when no footprints are present, when `--classes` is
+specified, or with `--osm-refine`. It is a single-height field that cannot
+represent vertical walls, overhangs or undercuts. The footprint surface has an
+open outer perimeter and explicit vertical walls but still cannot model
+undercuts or multiple building levels.
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -224,8 +269,9 @@ metres. Its reference is the lowest point of the surface, so the height must
 exceed the surface's elevation range.
 
 The air volume uses the surface's XY footprint. It is bounded by the wrapped
-surface below, four vertical walls, and the flat lid. The volume uses the
-projected grid distances in the input surface.
+surface below, vertical perimeter walls, and the flat lid. Both the legacy grid
+and footprint-constrained surface archives are supported. The volume uses the
+projected distances in the input surface.
 
 | File | Contents |
 | --- | --- |
@@ -246,7 +292,7 @@ OSM support is optional in the main preprocessing step. For a small scan,
 fetch the map once, then generate the normal surface from the same points:
 
 ```sh
-python lidar_preprocess.py /path/to/scan.laz --osm --output-dir ./scan_preprocessed
+python lidar_preprocess.py /path/to/scan.laz --osm --classification-previews --output-dir ./scan_preprocessed
 python lidar_surface.py ./scan_preprocessed/points.npz --output-dir ./scan_surface
 python lidar_classified_render.py ./scan_surface/surface.stl \
   ./scan_surface/surface_metadata.json ./scan_preprocessed/points.npz \
@@ -345,7 +391,7 @@ Preprocessing can automatically locate Microsoft Global ML Building Footprints
 using the scan's coordinates and the dataset's level-9 quadkey index:
 
 ```sh
-python lidar_preprocess.py scan.laz --osm --microsoft-buildings \
+python lidar_preprocess.py scan.laz --osm --microsoft-buildings --classification-previews \
   --ms-cache ./building-cache --output-dir ./scan_preprocessed
 ```
 
@@ -361,7 +407,7 @@ default is pinned to Microsoft's 2026-11-12 release for reproducibility. Update
 the index to use a newer release. Download errors fail the requested step rather
 than silently presenting incomplete results.
 
-The additional outputs are:
+With `--classification-previews`, the additional outputs are:
 
 | File | Contents |
 | --- | --- |

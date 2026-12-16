@@ -166,7 +166,7 @@ class PreprocessTests(unittest.TestCase):
                 source = self.folder / f"classified.{suffix}"
                 scan.write(source, do_compress=(suffix == "laz"))
                 self.output = self.folder / f"output_{suffix}"
-                result = self.run_preprocess(source)
+                result = self.run_preprocess(source, "--classification-previews")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 with np.load(self.output / "points.npz", allow_pickle=False) as data:
                     np.testing.assert_array_equal(data["points"], points)

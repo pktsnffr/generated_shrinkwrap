@@ -108,6 +108,11 @@ def generate_volume(input_path: str | Path, output_dir: str | Path, *,
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
+    with np.load(input_path, allow_pickle=False) as archive:
+        mesh_surface = all(key in archive for key in ('vertices','faces','perimeter'))
+    if mesh_surface:
+        from lidar_mesh_volume import generate_mesh_volume
+        return generate_mesh_volume(input_path,output_dir,height=height,clearance=clearance)
     x, y, z = _read_surface(input_path)
     origin = (float(x[0]), float(y[0]), float(z.min()))
     local_z = z - origin[2]

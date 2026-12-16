@@ -708,7 +708,8 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
                osm: bool = False, osm_xml: str | Path | None = None,
                osm_line_buffer: float = 2.0, osm_point_buffer: float = 1.0,
                ms_buildings: bool = False, ms_index: str | Path | None = None,
-               ms_cache: str | Path | None = None) -> dict:
+               ms_cache: str | Path | None = None, classification_previews: bool = False,
+               ms_allow_osm_fallback: bool = False, osm_optional: bool = False) -> dict:
     """Write the point-array, source metadata and contour preview. Return the metadata."""
     if units not in CONTOUR_UNITS:
         raise ValueError("Choose contour units of native, m, ft, or us-ft.")
@@ -719,26 +720,46 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
     if osm or osm_xml is not None:
         filenames += ("osm_raw.xml", "osm_features.geojson")
     if ms_buildings:
-        filenames += ("microsoft_buildings.geojson", "building_topdown.png", "building_source.npz")
-    if classification["available"]:
+        filenames += ("microsoft_buildings.geojson",)
+        if classification_previews:
+            filenames += ("building_topdown.png", "building_source.npz")
+    if classification["available"] and classification_previews:
         filenames += ("classification_contour.png", "classification.png")
     for name in filenames:
         path = output_dir / name
         if path.exists() or path.is_symlink():
             raise ValueError(f"Output already exists: {path}. Choose a different --output-dir.")
 
+    classification["previews_written"] = bool(classification_previews and classification["available"])
+    if not classification["previews_written"]:
+        classification["preview_method"] = None
     osm_result = None
     if osm or osm_xml is not None:
         from lidar_infrastructure import classify_scan
-        osm_result = classify_scan(scan, osm_xml, osm_line_buffer, osm_point_buffer)
-        scan.attributes['infrastructure_class'] = osm_result[0]
-        scan.attributes['osm_offsets'] = osm_result[1]
-        scan.attributes['osm_feature_indices'] = osm_result[2]
+        try:
+            osm_result = classify_scan(scan, osm_xml, osm_line_buffer, osm_point_buffer)
+        except (OSError, EOFError) as exc:
+            if not osm_optional or not ms_buildings:
+                raise
+            scan.warnings.append(f'OSM backup unavailable; continuing with Microsoft data: {exc}')
+            filenames = tuple(n for n in filenames if n not in ('osm_raw.xml', 'osm_features.geojson'))
+        if osm_result is not None:
+            scan.attributes['infrastructure_class'] = osm_result[0]
+            scan.attributes['osm_offsets'] = osm_result[1]
+            scan.attributes['osm_feature_indices'] = osm_result[2]
 
     ms_result = None
     if ms_buildings:
         from lidar_ms_buildings import load_buildings, topdown_labels, INDEX_URL
-        ms_features, ms_metadata = load_buildings(scan, index=ms_index or INDEX_URL, cache=ms_cache)
+        try:
+            ms_features, ms_metadata = load_buildings(scan, index=ms_index or INDEX_URL, cache=ms_cache)
+        except (OSError, EOFError) as exc:
+            if not ms_allow_osm_fallback or osm_result is None:
+                raise
+            scan.warnings.append(f'Microsoft building data unavailable; using OSM fallback: {exc}')
+            ms_features = []
+            ms_metadata = {'source': 'Microsoft GlobalMLBuildingFootprints', 'error': str(exc),
+                           'missing_quadkeys': [], 'feature_count': 0, 'fallback': 'OSM'}
         if ms_metadata['missing_quadkeys']:
             scan.warnings.append('No Microsoft catalog entry for queried tile(s): ' + ', '.join(ms_metadata['missing_quadkeys']) + '. Missing coverage is not evidence of no buildings.')
         categories, sources = topdown_labels(scan, ms_features, osm_result)
@@ -792,12 +813,13 @@ def preprocess(input_path: str | Path, output_dir: str | Path, *, grid_size: int
         if ms_result is not None:
             from lidar_ms_buildings import render_topdown
             (stage / "microsoft_buildings.geojson").write_text(json.dumps({"type":"FeatureCollection", "features":ms_result[0]},allow_nan=False),encoding="utf-8")
-            render_topdown(stage / "building_topdown.png", stage / "building_source.npz", scan, preview, display, ms_result[0], osm_result)
+            if classification_previews:
+                render_topdown(stage / "building_topdown.png", stage / "building_source.npz", scan, preview, display, ms_result[0], osm_result)
         (stage / "metadata.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n",
                                             encoding="utf-8")
         (stage / "contour.geojson").write_text(json.dumps(contours, allow_nan=False) + "\n", encoding="utf-8")
         _write_png(stage / "contour.png", preview, display)
-        if classification["available"]:
+        if classification["available"] and classification_previews:
             groups = scan.attributes["classification_group"]
             _write_classification_png(stage / "classification_contour.png", preview, display, groups,
                                       show_contours=True)
@@ -825,6 +847,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--osm-xml", type=Path, help="Reuse a saved OSM map API XML response; avoids network access")
     parser.add_argument("--osm-line-buffer", type=float, default=2.0, help="Line association distance in metres")
     parser.add_argument("--osm-point-buffer", type=float, default=1.0, help="Point association distance in metres")
+    parser.add_argument("--ms-allow-osm-fallback", action="store_true", help="Use OSM when Microsoft data download fails")
+    parser.add_argument("--classification-previews", action="store_true", help="Write classification and building overlay images")
     parser.add_argument("--microsoft-buildings", action="store_true", help="Find Microsoft building footprints covering the scan")
     parser.add_argument("--ms-index", help="Microsoft dataset-links.csv URL or local file (default: pinned current release)")
     parser.add_argument("--ms-cache", type=Path, help="Reusable cache for Microsoft index and downloaded tiles")
@@ -836,7 +860,9 @@ def main(argv: list[str] | None = None) -> int:
                               z_unit=args.z_unit, xy_unit=args.xy_unit, units=args.units,
                               osm=args.osm, osm_xml=args.osm_xml, osm_line_buffer=args.osm_line_buffer,
                               osm_point_buffer=args.osm_point_buffer, ms_buildings=args.microsoft_buildings,
-                              ms_index=args.ms_index, ms_cache=args.ms_cache)
+                              ms_index=args.ms_index, ms_cache=args.ms_cache,
+                              classification_previews=args.classification_previews,
+                              ms_allow_osm_fallback=args.ms_allow_osm_fallback)
     except (ValueError, OSError, EOFError, RuntimeError, ProjError, BadZipFile, laspy.errors.LaspyException) as exc:
         parser.exit(1, f"Topo Shrinko: {exc}\n")
     print(f"Imported {metadata['point_count']:,} points and wrote "

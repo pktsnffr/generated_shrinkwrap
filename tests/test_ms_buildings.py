@@ -76,7 +76,7 @@ class MicrosoftBuildingsTests(unittest.TestCase):
                 writer=csv.writer(f);writer.writerow(['Location','QuadKey','Url'])
                 for key in keys:writer.writerow(['USA',key,str(data)])
             xml=root/'osm.xml';xml.write_text('<osm/>')
-            meta=preprocess(source,out,grid_size=8,osm_xml=xml,ms_buildings=True,ms_index=index,ms_cache=root/'cache')
+            meta=preprocess(source,out,grid_size=8,osm_xml=xml,ms_buildings=True,ms_index=index,ms_cache=root/'cache',classification_previews=True)
             with np.load(out/'points.npz') as p:
                 self.assertEqual(p['topdown_building_source'].tolist(),[2,0,0,0])
                 self.assertEqual(p['classification'].tolist(),[2,1,5,2])
@@ -84,5 +84,32 @@ class MicrosoftBuildingsTests(unittest.TestCase):
             self.assertEqual(meta['microsoft_buildings']['feature_count'],1)
             for name in ('building_topdown.png','building_source.npz','microsoft_buildings.geojson'):
                 self.assertTrue((out/name).is_file())
+
+    def test_microsoft_failure_can_use_osm_and_previews_are_optional(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); source=root/'scan.laz';out=root/'out'
+            h=laspy.LasHeader(point_format=3,version='1.2');h.add_crs(CRS.from_epsg(32611));h.offsets=[500000,3700000,0]
+            a=laspy.LasData(h);a.x=np.array([500001,500002,500001,500002]);a.y=np.array([3700001,3700001,3700002,3700002]);a.z=np.array([1,2,3,4]);a.classification=[2,1,5,2];a.write(source)
+            xml=root/'osm.xml';xml.write_text('<osm/>')
+            with patch('lidar_ms_buildings.load_buildings',side_effect=OSError('network down')):
+                meta=preprocess(source,out,grid_size=8,osm_xml=xml,ms_buildings=True,ms_allow_osm_fallback=True)
+            self.assertEqual(meta['microsoft_buildings']['fallback'],'OSM')
+            self.assertTrue(any('network down' in x for x in meta['warnings']))
+            self.assertFalse((out/'classification.png').exists())
+            self.assertFalse((out/'classification_contour.png').exists())
+            self.assertFalse((out/'building_topdown.png').exists())
+            self.assertTrue((out/'microsoft_buildings.geojson').exists())
+            with np.load(out/'points.npz') as p:self.assertEqual(p['classification'].tolist(),[2,1,5,2])
+
+    def test_osm_network_failure_does_not_block_microsoft(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder); source=root/'scan.laz';out=root/'out'
+            h=laspy.LasHeader(point_format=3,version='1.2');h.add_crs(CRS.from_epsg(32611));h.offsets=[500000,3700000,0]
+            a=laspy.LasData(h);a.x=np.array([500001,500002,500001,500002]);a.y=np.array([3700001,3700001,3700002,3700002]);a.z=np.array([1,2,3,4]);a.classification=[2,1,5,2];a.write(source)
+            with patch('lidar_infrastructure.classify_scan',side_effect=OSError('OSM down')), patch('lidar_ms_buildings.load_buildings',return_value=([],{'missing_quadkeys':[],'feature_count':0})):
+                meta=preprocess(source,out,grid_size=8,osm=True,ms_buildings=True,osm_optional=True)
+            self.assertTrue(any('OSM down' in x for x in meta['warnings']))
+            self.assertFalse((out/'osm_raw.xml').exists())
+            self.assertTrue((out/'microsoft_buildings.geojson').exists())
 
 if __name__=='__main__':unittest.main()
