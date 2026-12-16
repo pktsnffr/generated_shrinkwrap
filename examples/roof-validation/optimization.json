@@ -1,0 +1,25 @@
+{
+  "before_seconds": [
+    11.89766162900196,
+    11.22603098199761,
+    11.03032823200192
+  ],
+  "after_seconds": [
+    5.919105289001891,
+    5.674174168998434,
+    6.154587146003905
+  ],
+  "identical_geometry": true,
+  "point_count": 4306047,
+  "before_median_seconds": 11.22603098199761,
+  "after_median_seconds": 5.919105289001891,
+  "scope": "Mesh construction only; excludes download, scan loading, preview and volume export. Three alternating pairs after warm-up on the current LAZ.",
+  "validation": {
+    "stl_identical_to_selected_baseline": true,
+    "stl_sha256": "568d8b648a328d60dc20b26fe7ead6d2e4b9511521749931fdbbf6460bf2bd16",
+    "triangles": 74820,
+    "buildings": 133,
+    "paired_edges": true,
+    "comparison_identical": true
+  }
+}

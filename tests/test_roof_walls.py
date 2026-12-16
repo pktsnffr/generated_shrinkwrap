@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 from shapely.geometry import box
-from lidar_roof_surface import wall_mesh,clean_field
+from lidar_roof_surface import wall_mesh,clean_field,PointIndex,simplify_components,validate_settings
 
 class RoofWallTests(unittest.TestCase):
     def cloud(self,roof=True):
@@ -36,3 +36,27 @@ class RoofWallTests(unittest.TestCase):
         p=np.r_[p,extra];g=np.r_[g,np.ones(len(extra))]
         *_,stats=wall_mesh(p,g,[{'id':'ms','source':'microsoft','geometry':box(10,10,25,25)}],32,.8,1)
         self.assertEqual(stats['supported_buildings'],0)
+
+    def test_index_matches_full_scan_including_projected_boundaries(self):
+        xy=np.array([[-13156461.49,3997086.76],[-13156460.,3997087.],
+                     [-13156458.,3997090.],[-13156460.,3997090.],[-13156462.,3997087.]])
+        index=PointIndex(xy)
+        for bounds in [(-13156461.49,3997086.76,-13156460.,3997090.),
+                       (-13156460.,3997087.,-13156460.,3997087.),
+                       (-1.,0.,1.,2.)]:
+            x1,y1,x2,y2=bounds
+            expected=np.flatnonzero((xy[:,0]>=x1)&(xy[:,0]<=x2)&(xy[:,1]>=y1)&(xy[:,1]<=y2))
+            np.testing.assert_array_equal(index.within_bounds(bounds),expected)
+
+    def test_known_infrastructure_is_not_replaced_by_a_primitive(self):
+        top=np.zeros((128,128));top[40:50,40:50]=10
+        ground=np.zeros_like(top);axis=np.arange(128.)
+        _,count=simplify_components(top.copy(),ground,axis,axis,np.zeros_like(top,dtype=bool))
+        self.assertEqual(count,1)
+        protected=np.zeros_like(top,dtype=bool);protected[45,45]=True
+        result,count=simplify_components(top.copy(),ground,axis,axis,protected)
+        self.assertEqual(count,0);np.testing.assert_array_equal(result,top)
+
+    def test_invalid_controls_are_rejected(self):
+        for args in [(80,float('nan'),2),(80,.85,1.5),(80.5,.85,2),(300,.85,2)]:
+            with self.subTest(args=args),self.assertRaises(ValueError):validate_settings(*args)

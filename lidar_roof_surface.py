@@ -11,6 +11,42 @@ import triangle
 from lidar_building_mesh import ground_grid, lidar_bounds, load_footprints
 
 
+DEFAULT_RESOLUTION = 80
+DEFAULT_TIGHTNESS = 0.85
+DEFAULT_REFINEMENT = 2
+
+
+def validate_settings(resolution, tightness, refinement):
+    """Validate controls before reading data or creating output directories."""
+    if not isinstance(resolution, (int, np.integer)) or isinstance(resolution, bool):
+        raise ValueError('resolution must be an integer')
+    if not np.isfinite(tightness) or not 0 <= tightness <= 1:
+        raise ValueError('tightness must be finite and between 0 and 1')
+    if not isinstance(refinement, (int, np.integer)) or isinstance(refinement, bool) or refinement not in (1, 2):
+        raise ValueError('refinement must be 1 or 2')
+    n = int(resolution * refinement)
+    if not 16 <= n <= 512:
+        raise ValueError('effective resolution must be 16–512')
+    return n
+
+
+class PointIndex:
+    """Query a cloud's bounding rectangles without rescanning every return."""
+    def __init__(self, xy):
+        self.xy = xy
+        self.tree = cKDTree(xy)
+
+    def within_bounds(self, bounds):
+        xmin, ymin, xmax, ymax = bounds
+        center = ((xmin + xmax) / 2, (ymin + ymax) / 2)
+        # Allow roundoff at large projected coordinates, then apply exact bounds.
+        radius = max(xmax - xmin, ymax - ymin) / 2
+        radius += np.finfo(float).eps * max(1, *map(abs, bounds)) * 4
+        ids = np.sort(np.asarray(self.tree.query_ball_point(center, radius, p=np.inf), dtype=np.intp))
+        q = self.xy[ids]
+        return ids[(q[:, 0] >= xmin) & (q[:, 0] <= xmax) & (q[:, 1] >= ymin) & (q[:, 1] <= ymax)]
+
+
 def clean_field(z, sigma):
     """Suppress isolated spikes, then regularize at a bounded grid resolution."""
     med=median_filter(z,size=3,mode='nearest')
@@ -18,10 +54,26 @@ def clean_field(z, sigma):
     return gaussian_filter(np.where(spikes,med,z),sigma,mode='nearest'),int(spikes.sum())
 
 
-def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinement=1):
-    if not 0<=tightness<=1 or refinement not in (1,2):raise ValueError('tightness must be 0–1 and refinement 1 or 2')
-    n=int(resolution*refinement)
-    if not 16<=n<=512:raise ValueError('effective resolution must be 16–512')
+def simplify_components(top, ground, x, y, protected):
+    """Round complex residuals without replacing known infrastructure shapes."""
+    yy,xx=np.meshgrid(y,x,indexing='ij')
+    components,_=label(top-ground>3)
+    primitives=0
+    sizes=np.bincount(components.ravel())
+    candidates=np.flatnonzero((sizes>80)&(sizes<top.size*.015))
+    for i in candidates[candidates!=0]:
+        mask=components==i
+        if np.any(protected[mask]):continue
+        rows,cols=np.where(mask)
+        cy,cx=np.mean(rows),np.mean(cols);ry=max(np.ptp(rows)/2,1);rx=max(np.ptp(cols)/2,1)
+        radius=((yy-y[0])/(y[1]-y[0])-cy)**2/ry**2+((xx-x[0])/(x[1]-x[0])-cx)**2/rx**2
+        height=float(np.quantile((top-ground)[mask],.9))
+        top[mask]=ground[mask]+height*np.sqrt(np.maximum(0,1-radius[mask]));primitives+=1
+    return top,primitives
+
+
+def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightness=DEFAULT_TIGHTNESS, refinement=DEFAULT_REFINEMENT):
+    n=validate_settings(resolution,tightness,refinement)
     x,y,g=ground_grid(points,groups,n)
     ground=RegularGridInterpolator((y,x),g,bounds_error=False,fill_value=None)
     low=np.array([x[0],y[0]]);span=np.array([np.ptp(x),np.ptp(y)])
@@ -31,30 +83,26 @@ def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinemen
     bins=np.clip(np.rint((p[:,:2]-low)/span*(n-1)).astype(int),0,n-1)
     top=np.full((n,n),-np.inf);np.maximum.at(top,(bins[:,1],bins[:,0]),p[:,2])
     occupied=np.isfinite(top)
-    nearest=NearestNDInterpolator(query[occupied.ravel()],top[occupied])
-    top[~occupied]=nearest(query[~occupied.ravel()])
+    if not occupied.all():
+        nearest=NearestNDInterpolator(query[occupied.ravel()],top[occupied])
+        top[~occupied]=nearest(query[~occupied.ravel()])
     top,spikes=clean_field(top,1.8-1.2*tightness)
-    # Complex compact residual components are replaced by bounded ellipsoids.
-    components,count=label(top-g>3)
-    primitives=0
-    for i in range(1,count+1):
-        mask=components==i; rows,cols=np.where(mask)
-        if not 80<len(rows)<n*n*.015:continue
-        cy,cx=np.mean(rows),np.mean(cols);ry=max(np.ptp(rows)/2,1);rx=max(np.ptp(cols)/2,1)
-        radius=((yy-y[0])/(y[1]-y[0])-cy)**2/ry**2+((xx-x[0])/(x[1]-x[0])-cx)**2/rx**2
-        height=float(np.quantile((top-g)[mask],.9))
-        top[mask]=g[mask]+height*np.sqrt(np.maximum(0,1-radius[mask]));primitives+=1
+    protected=np.zeros_like(top,dtype=bool)
+    strong=np.isin(gr,(2,3,5))  # Do not round known infrastructure into primitives.
+    protected[bins[strong,1],bins[strong,0]]=True
+    top,primitives=simplify_components(top,g,x,y,protected)
     surface=RegularGridInterpolator((y,x),np.maximum(top,g),bounds_error=False,fill_value=None)
     supported=[];rejected=[]
+    index=PointIndex(p[:,:2]) if footprints else None
     for f in footprints:
         geom=f['geometry']; xmin,ymin,xmax,ymax=geom.bounds
-        ids=np.flatnonzero((p[:,0]>=xmin)&(p[:,0]<=xmax)&(p[:,1]>=ymin)&(p[:,1]<=ymax))
+        ids=index.within_bounds(geom.bounds)
         ids=ids[shapely.contains_xy(geom,p[ids,0],p[ids,1])]
         elevated=ids[np.isin(gr[ids],(0,5))&(p[ids,2]>ground(p[ids][:,[1,0]])+2)]
         # A floor shadow is a deficit of classified-ground density compared to
         # a local ring, not an optical shadow inferred from an aerial image.
         ring=geom.buffer(max(3.,cell)).difference(geom)
-        r=ring.bounds; ri=np.flatnonzero((gr==1)&(p[:,0]>=r[0])&(p[:,0]<=r[2])&(p[:,1]>=r[1])&(p[:,1]<=r[3]))
+        ri=index.within_bounds(ring.bounds);ri=ri[gr[ri]==1]
         ring_count=int(shapely.contains_xy(ring,p[ri,0],p[ri,1]).sum())
         density=ring_count/max(ring.area,1)
         floor_density=np.count_nonzero(gr[ids]==1)/max(geom.area,1)
@@ -93,6 +141,8 @@ def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinemen
     center=xy[tri].mean(axis=1)
     for i,f in enumerate(supported):labels[shapely.contains_xy(f['geometry'],center[:,0],center[:,1])]=i
     base=surface(xy[:,[1,0]])
+    ground_z=ground(xy[:,[1,0]])
+    xy_points=shapely.points(xy[:,0],xy[:,1]) if supported else None
     roofs={}
     collar=max(.5,cell*(1.3-.6*tightness)); merged=0
     for i,f in enumerate(supported):
@@ -106,13 +156,13 @@ def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinemen
         z=np.sum(weights*local,axis=1)/weights.sum(axis=1)
         # Neighbour filtering removes isolated high spikes without imposing a
         # common roof elevation. Conservative tightening blends toward local max.
-        local=samples[idx,2];z=tightness*z+(1-tightness)*np.quantile(local,.75,axis=1)
-        roofs[i]=dict(zip(used,np.maximum(z,ground(xy[used][:,[1,0]])+.2)))
-        near=shapely.dwithin(f['geometry'],shapely.points(xy[:,0],xy[:,1]),collar)
+        z=tightness*z+(1-tightness)*np.quantile(local,.75,axis=1)
+        roofs[i]=dict(zip(used,np.maximum(z,ground_z[used]+.2)))
+        near=shapely.dwithin(f['geometry'],xy_points,collar)
         roofnodes=np.zeros(len(xy),bool);roofnodes[used]=True
         # Merge the narrow footprint collar into the supported wall base. The
         # original returns are retained in preprocessed/points.npz for auditing.
-        near|=roofnodes;merged+=int(near.sum());base[near]=ground(xy[near][:,[1,0]])
+        near|=roofnodes;merged+=int(near.sum());base[near]=ground_z[near]
     vertices=np.c_[xy,base].tolist();faces=[];roofnodes={}
     def roofnode(i,j):
         key=(int(i),int(j))
@@ -121,7 +171,7 @@ def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinemen
     for face,i in zip(tri,labels):faces.append(list(face) if i<0 else [roofnode(i,j) for j in face])
     edges={}
     for face,i in zip(tri,labels):
-        for a,b in zip(face,np.roll(face,-1)):
+        for a,b in ((face[0],face[1]),(face[1],face[2]),(face[2],face[0])):
             key=tuple(sorted((int(a),int(b))))
             if key not in edges:edges[key]=(int(a),int(b),int(i));continue
             u,v,prior=edges.pop(key)
@@ -139,8 +189,9 @@ def wall_mesh(points, groups, footprints, resolution=96, tightness=.8, refinemen
     return np.array(vertices),np.array(faces),perimeter,(x,y,top),stats
 
 
-def generate_wall_surface(input_path,output_dir,*,resolution=96,tightness=.8,refinement=1):
+def generate_wall_surface(input_path,output_dir,*,resolution=DEFAULT_RESOLUTION,tightness=DEFAULT_TIGHTNESS,refinement=DEFAULT_REFINEMENT):
     from lidar_surface import _write_footprint_stl,_write_footprint_preview
+    validate_settings(resolution,tightness,refinement)
     p=Path(input_path);out=Path(output_dir)
     if out.exists():raise ValueError('Choose a new output directory')
     with np.load(p) as a:points=a['points'];groups=a['classification_group']
