@@ -16,7 +16,7 @@ Install `requirements.txt`, then run:
 
 ```sh
 python lidar_pipeline.py /path/to/scan.laz --ms-cache ./building-cache \
-  --output-dir ./model --render
+  --output-dir ./model --render --difference-map
 ```
 
 By default the pipeline fetches Microsoft Global ML Building Footprints and
@@ -26,7 +26,9 @@ of megabytes; `--ms-cache` reuses downloads, and `--osm-xml` reuses an OSM
 snapshot. If Microsoft download fails, the pipeline warns and uses OSM as a
 backup. If live OSM access fails but Microsoft succeeds, the pipeline continues
 with Microsoft data and warns that OSM fallback was unavailable. `--classification-previews` opts in to classification images and the
-building overlay; `--render` produces the 3D STL preview. The main outputs are
+building overlay; `--render` produces the 3D STL preview and automatically crops
+large meshes to keep rendering practical. Use `--render-bounds XMIN YMIN XMAX
+YMAX` to select a crop in STL-local metres. The main outputs are
 `model/surface/surface.stl` and `model/volume/volume.stl`. The [3D example
 preview](examples/footprint-guided-surface.png) shows a crop of the earlier
 LiDAR scan using Microsoft footprints; OSM © OpenStreetMap contributors.
@@ -35,21 +37,58 @@ The scan must contain classified ground points for the footprint path. It uses
 Microsoft footprint edges first and only disjoint OSM building footprints as
 fallback. It estimates ground from LiDAR ground points; a building needs at
 least four non-ground, non-noise, non-vegetation LiDAR returns at least 2 m
-above that ground, spanning at least 5% of the footprint bounding box. Ground
-triangle vertices are raised where needed to cover classified ground returns;
-the maximum pre-correction deficit is reported in metadata. Its flat
+above that ground, spanning at least 5% of the footprint bounding box. A flat
 roof is set to the maximum qualifying return, and its footprint edges become
 vertical walls. Polygons touching the scan boundary, overlapping selected
 footprints or lacking enough LiDAR support are skipped and recorded in surface
-metadata. The air volume is checked for closed, consistently wound edges.
+metadata. Outside supported footprints, non-noise LiDAR returns, including
+vegetation and unlisted features, constrain an adaptive terrain triangulation.
+Local high returns seed vertices and the mesh is refined or raised to cover the
+remaining returns while preserving the building boundaries. The ground seed uses
+the lowest classified-ground return in each coarse cell to reduce filling of
+depressions; all non-noise returns remain constraints on the final surface.
+These steps alter geometry, not the source LiDAR classification. This can require
+many more triangles and still interpolates between observations. To prevent STL
+float32 rounding from moving a wall across a nearby return, each footprint may
+be expanded by at most 1 mm; the code chooses an offset with as few nearby
+returns as possible and reports the offsets and any remaining boundary conflicts
+in surface metadata. The air volume is checked for closed, consistently wound
+edges. The surface metadata also reports generated roof, wall, and
+terrain/other-feature triangle counts; those counts are not point classifications.
 
-This intentionally filters non-ground returns outside supported footprints;
-vegetation, unlisted buildings, partial boundary buildings, roof shape,
-overhangs and undersides can be absent or simplified. Unclassified returns may
-include objects other than roofs. Microsoft/OSM footprints can be offset or
-outdated; this is not an independently verified reconstruction or a guarantee
-that every LiDAR return is below the mesh. The scan's XY projection and vertical
-units/datum must be suitable before interpreting sizes or air volumes.
+`--difference-map` compares every input return with the actual exported STL at
+the same XY coordinate and writes a map, a gridded summary, per-point signed
+differences and statistics in `model/difference/`. The left map panel highlights
+returns above the STL, which can indicate lost features; the right panel shows
+returns below the top surface. Returns below a roof, wall hits, and vegetation
+under a canopy can legitimately fall below the top surface, so neither panel is
+a 3D nearest-distance or completeness measurement. Classified noise is omitted
+from the map and summary but remains in the per-point file, aligned by input
+point index. White map cells have no matched non-noise returns, and color scales
+are clipped to the 99th percentile of populated cells. You can also run
+`python lidar_difference.py points.npz surface.stl surface_metadata.json
+--output-dir comparison` using matching inputs from an existing run.
+
+The [uploaded ground-only scan difference map](examples/lidar-difference-uploaded.png)
+and [building-rich example difference map](examples/lidar-difference-building.png)
+show both sides of the comparison. On the ground-only scan 40,163 of 669,010
+non-noise returns were more than 1 m below the top surface, despite no returns
+more than 10 cm above it. A second uploaded scan produced 16 Microsoft-guided
+buildings; its [difference map](examples/lidar-difference-new-scan.png) and
+[3D surface](examples/lidar-new-scan-surface.png) show the surrounding features.
+In the earlier building-rich example, many returns below the
+top surface include ground beneath roofs; other gaps can be overwrap. The
+[building-rich 3D crop](examples/lidar-retained-surface.png) shows that retaining
+nearby returns can still produce irregular triangles next to building walls.
+
+This remains a simplified top surface: its flat roofs and interpolation can
+overwrap lower returns, and it cannot reconstruct overhangs, undersides or
+individual features hidden by another surface at the same XY. Unclassified
+returns may include objects other than roofs. Microsoft/OSM footprints can be
+offset or outdated; the result is not an independently verified reconstruction.
+Review the difference map and unmatched-point count. The scan's XY projection
+and vertical units/datum must be suitable before interpreting sizes or air
+volumes.
 
 ## Run preprocessing
 

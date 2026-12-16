@@ -1,13 +1,43 @@
 """Generate a LiDAR-supported footprint surface and air volume in one run."""
 import argparse
 from pathlib import Path
+import numpy as np
 from lidar_preprocess import preprocess
-from lidar_surface import generate_surface, render_stl_preview
+from lidar_surface import MAX_PREVIEW_TRIANGLES, generate_surface, render_stl_preview
 from lidar_volume import generate_volume
 
 
+def _render_pipeline_surface(output, surface, bounds):
+    stl=output/'surface'/'surface.stl'
+    image=output/'surface'/'surface-3d.png'
+    if bounds is not None or surface['triangle_count'] <= MAX_PREVIEW_TRIANGLES:
+        return render_stl_preview(stl,image,bounds=bounds)
+    # Large adaptive surfaces can exceed the renderer's limit. Select a central
+    # crop, and make it smaller until its complete facets fit the limit.
+    with np.load(output/'surface'/'surface.npz',allow_pickle=False) as archive:
+        if 'vertices' in archive:
+            vertices=archive['vertices'][:,:2]
+            low=vertices.min(axis=0); high=vertices.max(axis=0)
+        else:
+            low=np.array([archive['x'][0],archive['y'][0]])
+            high=np.array([archive['x'][-1],archive['y'][-1]])
+    origin=np.asarray(surface['mesh_origin'][:2]); center=(low+high)/2-origin
+    half=(high-low)*0.4
+    for _ in range(12):
+        crop=np.r_[center-half,center+half]
+        try:
+            result=render_stl_preview(stl,image,bounds=crop)
+            print('STL preview cropped to local XY bounds:',*[round(float(v),2) for v in crop])
+            return result
+        except ValueError as exc:
+            if 'more than' not in str(exc): raise
+            half*=0.7
+    raise ValueError('Could not select an STL preview crop; set --render-bounds explicitly')
+
+
 def run(input_path, output_dir, *, resolution=64, clearance=10, osm_xml=None,
-        ms_index=None, ms_cache=None, classification_previews=False, render=False):
+        ms_index=None, ms_cache=None, classification_previews=False, render=False,
+        render_bounds=None, difference_map=False):
     output=Path(output_dir)
     if output.exists(): raise ValueError('Choose a new output directory')
     output.mkdir(parents=True)
@@ -17,7 +47,11 @@ def run(input_path, output_dir, *, resolution=64, clearance=10, osm_xml=None,
     surf=generate_surface(output/'preprocessed'/'points.npz',output/'surface',resolution=resolution)
     volume=generate_volume(output/'surface'/'surface.npz',output/'volume',clearance=clearance)
     if render:
-        render_stl_preview(output/'surface'/'surface.stl',output/'surface'/'surface-3d.png')
+        _render_pipeline_surface(output,surf,render_bounds)
+    if difference_map:
+        from lidar_difference import difference_map as compare
+        compare(output/'preprocessed'/'points.npz',output/'surface'/'surface.stl',
+                output/'surface'/'surface_metadata.json',output/'difference')
     return pre,surf,volume
 
 
@@ -27,8 +61,10 @@ def main():
     p.add_argument('--resolution',type=int,default=64);p.add_argument('--clearance',type=float,default=10)
     p.add_argument('--osm-xml',help='Reuse an OSM snapshot');p.add_argument('--ms-index');p.add_argument('--ms-cache')
     p.add_argument('--classification-previews',action='store_true');p.add_argument('--render',action='store_true')
+    p.add_argument('--render-bounds',nargs=4,type=float,metavar=('XMIN','YMIN','XMAX','YMAX'),help='Crop the STL preview in local metres')
+    p.add_argument('--difference-map',action='store_true',help='Compare non-noise LiDAR returns with the exported STL')
     a=p.parse_args()
-    try: pre,surface,volume=run(a.input,a.output_dir,resolution=a.resolution,clearance=a.clearance,osm_xml=a.osm_xml,ms_index=a.ms_index,ms_cache=a.ms_cache,classification_previews=a.classification_previews,render=a.render)
+    try: pre,surface,volume=run(a.input,a.output_dir,resolution=a.resolution,clearance=a.clearance,osm_xml=a.osm_xml,ms_index=a.ms_index,ms_cache=a.ms_cache,classification_previews=a.classification_previews,render=a.render or a.render_bounds is not None,render_bounds=a.render_bounds,difference_map=a.difference_map)
     except (ValueError,OSError,EOFError,RuntimeError) as exc:p.exit(1,f'Topo Shrinko: {exc}\n')
     print(f"Wrote surface and volume STLs to {a.output_dir}; {surface.get('footprint_guidance',{}).get('supported_buildings',0)} LiDAR-supported buildings.")
     for warning in pre['warnings']:print(f'Warning: {warning}')

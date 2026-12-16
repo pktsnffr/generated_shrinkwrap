@@ -514,8 +514,8 @@ def load_scan(path: str | Path, elevation_field: str | None = None, *,
     return scan
 
 
-def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: int = 8) -> Preview:
-    """Interpolate cell-high LiDAR points over a footprint-limited grid."""
+def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: int = 8, *, cell_min: bool = False) -> Preview:
+    """Interpolate cell-high points, or cell-low points for a ground seed."""
     if not 8 <= grid_size <= 512 or not 1 <= level_count <= 50:
         raise ValueError("Use a grid size from 8 to 512 and a contour level count from 1 to 50.")
     if len(points) < 3:
@@ -533,10 +533,10 @@ def make_preview(points: XYZ, grid_size: int = DEFAULT_GRID_SIZE, level_count: i
         col, row = np.rint(xy.T * (grid_size - 1)).astype(np.intp)
         return row * grid_size + col
 
-    highest = np.full(grid_size**2, -np.inf)
+    highest = np.full(grid_size**2, np.inf if cell_min else -np.inf)
     for start in range(0, len(points), CHUNK_SIZE):
         chunk = points[start:start + CHUNK_SIZE]
-        np.maximum.at(highest, cell_indices(chunk), chunk[:, 2])
+        (np.minimum if cell_min else np.maximum).at(highest, cell_indices(chunk), chunk[:, 2])
 
     sample_indices = np.full(grid_size**2, len(points), dtype=np.intp)
     for start in range(0, len(points), CHUNK_SIZE):
