@@ -568,7 +568,7 @@ def _write_footprint_preview(path, vertices, faces):
 
 
 def _footprint_surface(input_path, output_dir, raw, resolution):
-    from lidar_building_mesh import load_footprints, footprint_mesh
+    from lidar_building_mesh import load_footprints, footprint_mesh, lidar_bounds
     with np.load(input_path,allow_pickle=False) as archive:
         groups=archive['classification_group'] if 'classification_group' in archive else None
     if groups is None or groups.shape != (len(raw),):
@@ -581,7 +581,7 @@ def _footprint_surface(input_path, output_dir, raw, resolution):
     scan_meta=json.loads(metadata_file.read_text())
     crs=scan_meta.get('crs_wkt') or scan_meta.get('crs')
     if not crs:raise ValueError('Footprint surface needs a known CRS')
-    low=ground[:,:2].min(axis=0);high=ground[:,:2].max(axis=0)
+    low,high=lidar_bounds(raw,groups)
     loaded=load_footprints(input_path.parent,crs,(low[0],low[1],high[0],high[1]))
     if loaded is None:return None
     features,stats=loaded
@@ -593,7 +593,7 @@ def _footprint_surface(input_path, output_dir, raw, resolution):
               'footprint_guidance':stats,'parameters':{'resolution':resolution},
               'solver':{'converged':True,'method':'constrained triangulation'},
               'notes':['Ground uses classified ground returns; roofs use LiDAR non-ground returns within footprints.',
-                       'Non-ground features outside selected footprints are filtered; roof elevations are the maximum supported return, not measured roof planes.',
+                       'Non-noise returns outside selected footprints constrain the surface; roof elevations are the maximum supported return, not measured roof planes.',
                        'Footprints with no LiDAR height evidence are not extruded.']}
     output_dir.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=output_dir) as temporary:
