@@ -296,3 +296,45 @@ contain elevation data for its contours to represent elevation.
 
 OSM data © OpenStreetMap contributors, available under the ODbL:
 https://www.openstreetmap.org/copyright.
+
+## Optional OSM 3D roof refinement
+
+After preprocessing with `--osm` or `--osm-xml`, the surface command can use
+[OSM Simple 3D Buildings tags](https://wiki.openstreetmap.org/wiki/3D_tagging):
+
+```sh
+python lidar_surface.py ./scan_preprocessed/points.npz --osm-refine \
+  --resolution 128 --side-suction 0 --output-dir ./refined_surface
+```
+
+The preprocessed `osm_features.geojson` and `metadata.json` must remain beside
+`points.npz`. The optional step looks for `building` or `building:part` with
+`roof:shape=flat`. It fits a shallow plane to upper LiDAR returns, verifies
+support and checks a parseable OSM `height` against local LiDAR ground when
+available. It rejects raised `min_height` parts, unsupported, small, noisy or
+conflicting features. It only lowers interior grid vertices when the exact
+triangle heights remain above all contact returns, and keeps a change only if
+its roof plane residual variation decreases. It verifies both full-precision
+and rounded STL clearance; results and skipped reasons are in
+`surface_metadata.json`. Numeric OSM heights never replace scan elevations.
+If `--classes` is used, side suction must remain enabled so all returns constrain
+refinement. For classification, parseable `height` and `min_height` can bound
+unclassified points when enough LiDAR ground returns provide a local base;
+strong LAS classes remain unchanged. Other 3D tags are preserved, not converted
+into invented heights or roof geometry.
+
+A lower `--resolution` yields fewer triangles but can smooth away real detail;
+this is grid simplification, not adaptive mesh decimation. The shrink-wrap is a
+single-valued heightfield and cannot represent walls, overhangs or underpasses.
+It envelopes the returns and is not a guarantee of accurate surface geometry.
+The included original scan has one explicit flat roof: at 128 nodes per axis its
+footprint was too narrow to refine safely; at 256 nodes, LiDAR did not meet the
+flat-plane threshold. Thus the example does **not** establish an OSM smoothing
+gain. The 128-node run generated 32,258 triangles versus 130,050 at 256 nodes
+(with side suction off); its [colored STL preview](examples/osm-3d-simplified.png)
+is an illustration of resolution reduction, not an accuracy benchmark. Validate
+with independent surfaces or held-out LiDAR. Elevation unit, datum, temporal and
+horizontal alignment must be checked before relying on height comparisons.
+
+See [open 3D data options](docs/open-3d-data.md) for candidate complementary
+sources and their limitations.

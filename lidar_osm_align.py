@@ -19,7 +19,7 @@ from rasterio.features import rasterize
 from rasterio.warp import transform_bounds, transform_geom
 from pyproj import CRS, Transformer
 
-KEYS = ('building', 'building:part', 'highway', 'railway', 'waterway', 'man_made', 'power', 'landuse', 'natural', 'amenity', 'bridge', 'tunnel', 'aeroway', 'barrier', 'water', 'leisure', 'public_transport', 'telecom', 'pipeline', 'historic', 'emergency', 'military', 'boundary', 'route', 'shop', 'office', 'craft', 'tourism', 'healthcare', 'emergency', 'historic', 'telecom', 'seamark:type', 'industrial')
+KEYS = ('building', 'building:part', 'highway', 'railway', 'waterway', 'man_made', 'power', 'landuse', 'natural', 'amenity', 'bridge', 'tunnel', 'aeroway', 'barrier', 'water', 'leisure', 'public_transport', 'telecom', 'pipeline', 'historic', 'emergency', 'military', 'boundary', 'route', 'shop', 'office', 'craft', 'tourism', 'healthcare', 'emergency', 'historic', 'telecom', 'seamark:type', 'industrial', 'roof:shape', 'roof:height', 'min_height', 'building:levels')
 
 
 def map_features(data):

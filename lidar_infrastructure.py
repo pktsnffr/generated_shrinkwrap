@@ -68,7 +68,20 @@ def classify_scan(scan, source=None, line_buffer=2.0, point_buffer=1.0):
     out = np.zeros(len(p), dtype=np.uint8)
     for las_group, category in ((1,1), (2,5), (3,6), (4,2), (5,3), (6,9), (7,8)):
         out[groups == las_group] = category
+    from lidar_osm_3d import metres, tags_3d
     feature_cat = np.array([osm_category(f['properties']['tags']) for f in features], dtype=np.uint8)
+    # Use ground returns inside each associated feature as an approximate base.
+    # OSM heights are relative heights, never absolute elevations.
+    all_positions = np.arange(len(matches), dtype=np.int64)
+    point_ids = np.searchsorted(offsets, all_positions, side='right') - 1
+    ground_mask = groups[point_ids] == 1
+    ground_count = np.bincount(matches[ground_mask], minlength=len(features))
+    ground_sum = np.bincount(matches[ground_mask], weights=p[point_ids[ground_mask], 2], minlength=len(features))
+    base = np.divide(ground_sum, ground_count, out=np.full(len(features), np.nan), where=ground_count >= 3)
+    heights = np.array([metres(f['properties']['tags'].get('height')) or np.nan for f in features])
+    mins = np.array([metres(f['properties']['tags'].get('min_height')) or 0 for f in features])
+    del all_positions, point_ids, ground_mask, ground_sum
+
     priorities = (8, 2, 5, 7, 4, 3, 6)
     for category in priorities:
         # Build point indices from CSR offsets once for this category.
@@ -77,11 +90,19 @@ def classify_scan(scan, source=None, line_buffer=2.0, point_buffer=1.0):
         if not len(positions): continue
         indices = np.searchsorted(offsets, positions, side='right') - 1
         allowed = ((groups[indices] == 0) & (category not in (4, 7))) | ((groups[indices] == 1) & (category in (4, 7)))
+        # Apply vertical OSM bounds only to unclassified returns when a
+        # LiDAR ground reference is available. Strong LAS classes are untouched.
+        feature_ids = matches[positions]
+        dz = p[indices, 2] - base[feature_ids]
+        valid_base = np.isfinite(dz)
+        inside_height = (~valid_base | ((dz >= mins[feature_ids] - 2.0) &
+                         (~np.isfinite(heights[feature_ids]) | (dz <= heights[feature_ids] + 2.0))))
+        allowed &= ((groups[indices] != 0) | inside_height)
         out[indices[allowed]] = category
     metadata = {'source': origin, 'bbox_wgs84': bbox, 'association_crs': metric,
                 'line_buffer_m': line_buffer, 'point_buffer_m': point_buffer,
                 'matched_points': int(np.count_nonzero(np.diff(offsets))), 'features': len(features),
-                'skipped_relations': skipped, 'classes': {str(k): {'name': v[0], 'count': int(np.count_nonzero(out == k))} for k,v in CATEGORIES.items()},
+                'skipped_relations': skipped, 'features_with_3d_tags': sum(any(k not in ('building', 'building:part') for k in tags_3d(f['properties']['tags'])) for f in features), 'height_check_grounded_features': int(np.isfinite(base).sum()), 'classes': {str(k): {'name': v[0], 'count': int(np.count_nonzero(out == k))} for k,v in CATEGORIES.items()},
                 'attribution': '© OpenStreetMap contributors, https://www.openstreetmap.org/copyright',
                 'note': '2D OSM associations refine but do not change original LAS classes. Footprints do not prove height or vertical correspondence.'}
     return out, offsets, matches, features, raw, metadata
