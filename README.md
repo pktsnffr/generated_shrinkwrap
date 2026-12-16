@@ -44,13 +44,17 @@ footprints or lacking enough LiDAR support are skipped and recorded in surface
 metadata. Outside supported footprints, non-noise LiDAR returns, including
 vegetation and unlisted features, constrain an adaptive terrain triangulation.
 Local high returns seed vertices and the mesh is refined or raised to cover the
-remaining returns while preserving the building boundaries. This can require
+remaining returns while preserving the building boundaries. The ground seed uses
+the lowest classified-ground return in each coarse cell to reduce filling of
+depressions; all non-noise returns remain constraints on the final surface.
+These steps alter geometry, not the source LiDAR classification. This can require
 many more triangles and still interpolates between observations. To prevent STL
 float32 rounding from moving a wall across a nearby return, each footprint may
 be expanded by at most 1 mm; the code chooses an offset with as few nearby
 returns as possible and reports the offsets and any remaining boundary conflicts
 in surface metadata. The air volume is checked for closed, consistently wound
-edges.
+edges. The surface metadata also reports generated roof, wall, and
+terrain/other-feature triangle counts; those counts are not point classifications.
 
 `--difference-map` compares every input return with the actual exported STL at
 the same XY coordinate and writes a map, a gridded summary, per-point signed
@@ -67,9 +71,12 @@ are clipped to the 99th percentile of populated cells. You can also run
 
 The [uploaded ground-only scan difference map](examples/lidar-difference-uploaded.png)
 and [building-rich example difference map](examples/lidar-difference-building.png)
-show both sides of the comparison. On the ground-only scan 48,011 of 669,010
+show both sides of the comparison. On the ground-only scan 40,163 of 669,010
 non-noise returns were more than 1 m below the top surface, despite no returns
-more than 10 cm above it. In the building-rich example, many returns below the
+more than 10 cm above it. A second uploaded scan produced 16 Microsoft-guided
+buildings; its [difference map](examples/lidar-difference-new-scan.png) and
+[3D surface](examples/lidar-new-scan-surface.png) show the surrounding features.
+In the earlier building-rich example, many returns below the
 top surface include ground beneath roofs; other gaps can be overwrap. The
 [building-rich 3D crop](examples/lidar-retained-surface.png) shows that retaining
 nearby returns can still produce irregular triangles next to building walls.

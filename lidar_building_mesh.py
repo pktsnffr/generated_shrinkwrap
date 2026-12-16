@@ -71,7 +71,10 @@ def ground_grid(points, groups, resolution):
     from lidar_preprocess import make_preview
     ground=points[groups==1]
     if len(ground)<3: raise ValueError('Footprint surface requires classified LiDAR ground returns')
-    preview=make_preview(ground,max(8,resolution),1)
+    # A cell-high ground baseline fills depressions before contact correction.
+    # Seed from the low measured ground instead; all non-noise returns still
+    # constrain the final triangles, including elevated ground returns.
+    preview=make_preview(ground,max(8,resolution),1,cell_min=True)
     z=preview.z.copy(); yy,xx=np.meshgrid(preview.y,preview.x,indexing='ij')
     valid=np.isfinite(z)
     if valid.sum()<3: raise ValueError('Insufficient ground coverage for footprint surface')
@@ -388,6 +391,12 @@ def footprint_mesh(points, groups, footprints, stats, resolution):
                 if label>=0: u,v=int(a),int(b); prior=int(label)
                 r0,r1=roof_vertex(prior,u),roof_vertex(prior,v)
                 faces.extend(([r0,u,v],[r0,v,r1]))
+    # These counts describe the generated mesh, not new LiDAR classifications.
+    stats['surface_geometry']={
+        'building_roof_triangles':int(np.count_nonzero(labels>=0)),
+        'building_wall_triangles':len(faces)-len(tri),
+        'terrain_and_other_feature_triangles':int(np.count_nonzero(labels<0)),
+    }
     # Boundary of the rectangular triangulation, ordered counter-clockwise.
     boundary=set(v for pair in edge_map for v in pair)
     tol=1e-4

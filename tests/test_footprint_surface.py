@@ -37,6 +37,9 @@ class FootprintSurfaceTests(unittest.TestCase):
         self.assertEqual(stats['insufficient_lidar'],1)
         self.assertEqual({f['source'] for f in stats['buildings']},{'microsoft','osm'})
         self.assertEqual(sorted(f['roof_z_m'] for f in stats['buildings']),[7.,10.])
+        self.assertGreater(stats['surface_geometry']['building_roof_triangles'],0)
+        self.assertGreater(stats['surface_geometry']['building_wall_triangles'],0)
+        self.assertGreater(stats['surface_geometry']['terrain_and_other_feature_triangles'],0)
         with np.load(self.root/'surface'/'surface.npz') as a:
             v,f=a['vertices'],a['faces'];face=v[f]
             dx=np.ptp(face[:,:,0],axis=1)
