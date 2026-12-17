@@ -1,78 +1,470 @@
 [
   {
     "setting": "t0.35-r1",
-    "triangles": 25456,
+    "triangles": 164638,
     "buildings": 132,
     "microsoft_buildings": 129,
     "osm_fallback_buildings": 3,
     "spike_cells_removed": 590,
     "primitive_components": 0,
     "volume_paired_edges": true,
-    "stl_sha256": "333c0757744aad681125cc2cc878020f49e0ee842c3dba046198a8c05ac26154",
+    "stl_sha256": "49dc77a9826d4826ea82d2e5ccd38d9ffee0c6f374f8a0fa313e0a2984b7a231",
     "comparison": {
       "non_noise_matched": 4304522,
       "non_noise_outside_stl_xy": 0,
-      "above_1m": 531145,
-      "below_minus_1m": 1973184,
-      "min_m": -122.18369256767578,
-      "max_m": 118.94606703316035
+      "above_1m": 122203,
+      "below_minus_1m": 2380562,
+      "min_m": -123.06037617986989,
+      "max_m": 100.51713843237701
+    },
+    "regional_validation": {
+      "definition": "Point Z minus STL top Z at same XY. Regions use fixed original source footprints; upper returns are within 0.15 m of the maximum in each 2 m XY cell. Horizontal distances are source projected metres, not geodesic distances.",
+      "baseline_requirement": "Same input point archive and order; never compare unrelated scans by array index.",
+      "regions": {
+        "all_nonnoise": {
+          "after": {
+            "count": 4304522,
+            "outside_stl_xy": 0,
+            "above_1m": 122203,
+            "above_5m": 48492,
+            "below_1m": 2380562,
+            "median_signed_m": -1.8418217471341871,
+            "max_signed_m": 100.51713843237701
+          }
+        },
+        "classified_ground": {
+          "after": {
+            "count": 2308434,
+            "outside_stl_xy": 0,
+            "above_1m": 66,
+            "above_5m": 0,
+            "below_1m": 1435316,
+            "median_signed_m": -3.2821746155947293,
+            "max_signed_m": 4.8383332958301155
+          }
+        },
+        "roof_core_upper_returns": {
+          "after": {
+            "count": 271381,
+            "outside_stl_xy": 0,
+            "above_1m": 375,
+            "above_5m": 41,
+            "below_1m": 19252,
+            "median_signed_m": -0.04525569428514231,
+            "max_signed_m": 17.04162256914075
+          }
+        },
+        "source_footprint_exterior_4m_unclassified": {
+          "after": {
+            "count": 351692,
+            "outside_stl_xy": 0,
+            "above_1m": 12366,
+            "above_5m": 4598,
+            "below_1m": 203073,
+            "median_signed_m": -1.9401995607476117,
+            "max_signed_m": 100.51713843237701
+          }
+        },
+        "other_unclassified": {
+          "after": {
+            "count": 693222,
+            "outside_stl_xy": 0,
+            "above_1m": 108531,
+            "above_5m": 43650,
+            "below_1m": 469924,
+            "median_signed_m": -4.170273197721944,
+            "max_signed_m": 74.10412557539038
+          }
+        }
+      },
+      "nearest_triangle_3d": {
+        "definition": "Nearest-triangle Euclidean distances in mesh coordinates (projected XY, assumed metre Z), for deterministic sampled cohorts only; not whole-scene rates or signed top-envelope differences.",
+        "cohorts": {
+          "scene_uniform_sample": {
+            "after": {
+              "samples": 128,
+              "median_m": 1.4004194732944755,
+              "p95_m": 12.163755071276158,
+              "above_1m": 71
+            }
+          },
+          "source_exterior_wall_band": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.4007401252473093,
+              "p95_m": 2.252969779562907,
+              "above_1m": 41
+            }
+          },
+          "roof_core_upper_returns": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.0628198483946053,
+              "p95_m": 1.626304009220688,
+              "above_1m": 9
+            }
+          },
+          "current_above_1m": {
+            "after": {
+              "samples": 128,
+              "median_m": 3.5094326104110105,
+              "p95_m": 10.96975940854149,
+              "above_1m": 109
+            }
+          }
+        }
+      }
     }
   },
   {
     "setting": "t0.35-r2",
-    "triangles": 74820,
+    "triangles": 202394,
     "buildings": 133,
     "microsoft_buildings": 130,
     "osm_fallback_buildings": 3,
     "spike_cells_removed": 1233,
     "primitive_components": 5,
     "volume_paired_edges": true,
-    "stl_sha256": "472c357ae819fc0c1c40255df63f95ca94423d49321b3745e96fa580ec11b641",
+    "stl_sha256": "3cde78059220ec4654db79bfab5b67440520c4dd054ac114f647dca795795681",
     "comparison": {
       "non_noise_matched": 4304522,
       "non_noise_outside_stl_xy": 0,
-      "above_1m": 485597,
-      "below_minus_1m": 1725362,
-      "min_m": -122.62163885869818,
-      "max_m": 118.89922371361786
+      "above_1m": 160819,
+      "below_minus_1m": 2002017,
+      "min_m": -123.06037649722488,
+      "max_m": 101.02313993877463
+    },
+    "regional_validation": {
+      "definition": "Point Z minus STL top Z at same XY. Regions use fixed original source footprints; upper returns are within 0.15 m of the maximum in each 2 m XY cell. Horizontal distances are source projected metres, not geodesic distances.",
+      "baseline_requirement": "Same input point archive and order; never compare unrelated scans by array index.",
+      "regions": {
+        "all_nonnoise": {
+          "after": {
+            "count": 4304522,
+            "outside_stl_xy": 0,
+            "above_1m": 160819,
+            "above_5m": 58856,
+            "below_1m": 2002017,
+            "median_signed_m": -0.7116522159332122,
+            "max_signed_m": 101.02313993877463
+          }
+        },
+        "classified_ground": {
+          "after": {
+            "count": 2308434,
+            "outside_stl_xy": 0,
+            "above_1m": 243,
+            "above_5m": 0,
+            "below_1m": 1156584,
+            "median_signed_m": -1.0084982093261226,
+            "max_signed_m": 3.9994468841217303
+          }
+        },
+        "roof_core_upper_returns": {
+          "after": {
+            "count": 271381,
+            "outside_stl_xy": 0,
+            "above_1m": 357,
+            "above_5m": 22,
+            "below_1m": 15104,
+            "median_signed_m": -0.04791892730828806,
+            "max_signed_m": 16.936985995236146
+          }
+        },
+        "source_footprint_exterior_4m_unclassified": {
+          "after": {
+            "count": 351959,
+            "outside_stl_xy": 0,
+            "above_1m": 10810,
+            "above_5m": 3462,
+            "below_1m": 198681,
+            "median_signed_m": -1.7265474208191023,
+            "max_signed_m": 101.02313993877463
+          }
+        },
+        "other_unclassified": {
+          "after": {
+            "count": 692780,
+            "outside_stl_xy": 0,
+            "above_1m": 148599,
+            "above_5m": 55203,
+            "below_1m": 380685,
+            "median_signed_m": -1.5060835056317288,
+            "max_signed_m": 74.11692568474261
+          }
+        }
+      },
+      "nearest_triangle_3d": {
+        "definition": "Nearest-triangle Euclidean distances in mesh coordinates (projected XY, assumed metre Z), for deterministic sampled cohorts only; not whole-scene rates or signed top-envelope differences.",
+        "cohorts": {
+          "scene_uniform_sample": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.7053208869619033,
+              "p95_m": 7.819006319574815,
+              "above_1m": 54
+            }
+          },
+          "source_exterior_wall_band": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.5299584222321623,
+              "p95_m": 2.472505449068791,
+              "above_1m": 39
+            }
+          },
+          "roof_core_upper_returns": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.055157213771496474,
+              "p95_m": 1.2570636324953541,
+              "above_1m": 8
+            }
+          },
+          "current_above_1m": {
+            "after": {
+              "samples": 128,
+              "median_m": 2.219984102769969,
+              "p95_m": 9.997949305415073,
+              "above_1m": 101
+            }
+          }
+        }
+      }
     }
   },
   {
     "setting": "t0.85-r1",
-    "triangles": 25456,
+    "triangles": 164638,
     "buildings": 132,
     "microsoft_buildings": 129,
     "osm_fallback_buildings": 3,
     "spike_cells_removed": 590,
     "primitive_components": 0,
     "volume_paired_edges": true,
-    "stl_sha256": "8e84e44a69d92de32d06cf2017670df6c391e097a3e9e59ed9ef0f2748d0a77e",
+    "stl_sha256": "4bfd6ce7fa47aa9084406eae01bd75c89f6b458ed4e31be3d15a45520db7152d",
     "comparison": {
       "non_noise_matched": 4304522,
       "non_noise_outside_stl_xy": 0,
-      "above_1m": 454147,
-      "below_minus_1m": 2032182,
-      "min_m": -122.6563763098177,
-      "max_m": 118.94606702473725
+      "above_1m": 92454,
+      "below_minus_1m": 2298552,
+      "min_m": -123.17484450562931,
+      "max_m": 100.38701385997314
+    },
+    "regional_validation": {
+      "definition": "Point Z minus STL top Z at same XY. Regions use fixed original source footprints; upper returns are within 0.15 m of the maximum in each 2 m XY cell. Horizontal distances are source projected metres, not geodesic distances.",
+      "baseline_requirement": "Same input point archive and order; never compare unrelated scans by array index.",
+      "regions": {
+        "all_nonnoise": {
+          "after": {
+            "count": 4304522,
+            "outside_stl_xy": 0,
+            "above_1m": 92454,
+            "above_5m": 30599,
+            "below_1m": 2298552,
+            "median_signed_m": -1.4480355543746404,
+            "max_signed_m": 100.38701385997314
+          }
+        },
+        "classified_ground": {
+          "after": {
+            "count": 2308434,
+            "outside_stl_xy": 0,
+            "above_1m": 66,
+            "above_5m": 0,
+            "below_1m": 1344256,
+            "median_signed_m": -2.222763901403737,
+            "max_signed_m": 4.838333041396464
+          }
+        },
+        "roof_core_upper_returns": {
+          "after": {
+            "count": 271381,
+            "outside_stl_xy": 0,
+            "above_1m": 431,
+            "above_5m": 33,
+            "below_1m": 19264,
+            "median_signed_m": -0.035684181957385874,
+            "max_signed_m": 17.041621983686028
+          }
+        },
+        "source_footprint_exterior_4m_unclassified": {
+          "after": {
+            "count": 351692,
+            "outside_stl_xy": 0,
+            "above_1m": 12306,
+            "above_5m": 4523,
+            "below_1m": 201531,
+            "median_signed_m": -1.888349422580367,
+            "max_signed_m": 100.38701385997314
+          }
+        },
+        "other_unclassified": {
+          "after": {
+            "count": 693222,
+            "outside_stl_xy": 0,
+            "above_1m": 78899,
+            "above_5m": 25888,
+            "below_1m": 481748,
+            "median_signed_m": -3.536018741380358,
+            "max_signed_m": 74.09831522428306
+          }
+        }
+      },
+      "nearest_triangle_3d": {
+        "definition": "Nearest-triangle Euclidean distances in mesh coordinates (projected XY, assumed metre Z), for deterministic sampled cohorts only; not whole-scene rates or signed top-envelope differences.",
+        "cohorts": {
+          "scene_uniform_sample": {
+            "after": {
+              "samples": 128,
+              "median_m": 1.134342400064166,
+              "p95_m": 10.682794185202964,
+              "above_1m": 66
+            }
+          },
+          "source_exterior_wall_band": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.43043766280968576,
+              "p95_m": 2.1943014717098333,
+              "above_1m": 39
+            }
+          },
+          "roof_core_upper_returns": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.058214944524779794,
+              "p95_m": 1.609018570083767,
+              "above_1m": 9
+            }
+          },
+          "current_above_1m": {
+            "after": {
+              "samples": 128,
+              "median_m": 1.8216612509072656,
+              "p95_m": 9.074391057118058,
+              "above_1m": 97
+            }
+          }
+        }
+      }
     }
   },
   {
     "setting": "t0.85-r2",
-    "triangles": 74820,
+    "triangles": 202394,
     "buildings": 133,
     "microsoft_buildings": 130,
     "osm_fallback_buildings": 3,
     "spike_cells_removed": 1233,
     "primitive_components": 3,
     "volume_paired_edges": true,
-    "stl_sha256": "568d8b648a328d60dc20b26fe7ead6d2e4b9511521749931fdbbf6460bf2bd16",
+    "stl_sha256": "caa16befd4881e545ed5290d60dd76faa8f111c7a828d98ed4356a6d003330aa",
     "comparison": {
       "non_noise_matched": 4304522,
       "non_noise_outside_stl_xy": 0,
-      "above_1m": 402795,
-      "below_minus_1m": 1577807,
-      "min_m": -122.9915254163901,
-      "max_m": 118.89922399712789
+      "above_1m": 115049,
+      "below_minus_1m": 1799129,
+      "min_m": -123.17483659066421,
+      "max_m": 100.80865989582703
+    },
+    "regional_validation": {
+      "definition": "Point Z minus STL top Z at same XY. Regions use fixed original source footprints; upper returns are within 0.15 m of the maximum in each 2 m XY cell. Horizontal distances are source projected metres, not geodesic distances.",
+      "baseline_requirement": "Same input point archive and order; never compare unrelated scans by array index.",
+      "regions": {
+        "all_nonnoise": {
+          "after": {
+            "count": 4304522,
+            "outside_stl_xy": 0,
+            "above_1m": 115049,
+            "above_5m": 37771,
+            "below_1m": 1799129,
+            "median_signed_m": -0.48264551166944614,
+            "max_signed_m": 100.80865989582703
+          }
+        },
+        "classified_ground": {
+          "after": {
+            "count": 2308434,
+            "outside_stl_xy": 0,
+            "above_1m": 125,
+            "above_5m": 0,
+            "below_1m": 966587,
+            "median_signed_m": -0.5421295888562807,
+            "max_signed_m": 3.787225209737505
+          }
+        },
+        "roof_core_upper_returns": {
+          "after": {
+            "count": 271381,
+            "outside_stl_xy": 0,
+            "above_1m": 352,
+            "above_5m": 14,
+            "below_1m": 14760,
+            "median_signed_m": -0.03306386580719689,
+            "max_signed_m": 16.87074132475967
+          }
+        },
+        "source_footprint_exterior_4m_unclassified": {
+          "after": {
+            "count": 351959,
+            "outside_stl_xy": 0,
+            "above_1m": 10480,
+            "above_5m": 3337,
+            "below_1m": 195544,
+            "median_signed_m": -1.6126888973575255,
+            "max_signed_m": 100.80865989582703
+          }
+        },
+        "other_unclassified": {
+          "after": {
+            "count": 692780,
+            "outside_stl_xy": 0,
+            "above_1m": 103368,
+            "above_5m": 34299,
+            "below_1m": 374416,
+            "median_signed_m": -1.2853367384872207,
+            "max_signed_m": 74.09423817038486
+          }
+        }
+      },
+      "nearest_triangle_3d": {
+        "definition": "Nearest-triangle Euclidean distances in mesh coordinates (projected XY, assumed metre Z), for deterministic sampled cohorts only; not whole-scene rates or signed top-envelope differences.",
+        "cohorts": {
+          "scene_uniform_sample": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.4240350524070864,
+              "p95_m": 6.455364220117412,
+              "above_1m": 49
+            }
+          },
+          "source_exterior_wall_band": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.502762547580393,
+              "p95_m": 2.375930844074915,
+              "above_1m": 41
+            }
+          },
+          "roof_core_upper_returns": {
+            "after": {
+              "samples": 128,
+              "median_m": 0.04037733926517388,
+              "p95_m": 1.2481644396090616,
+              "above_1m": 8
+            }
+          },
+          "current_above_1m": {
+            "after": {
+              "samples": 128,
+              "median_m": 1.9409305521349236,
+              "p95_m": 7.640156294375151,
+              "above_1m": 100
+            }
+          }
+        }
+      }
     }
   }
 ]

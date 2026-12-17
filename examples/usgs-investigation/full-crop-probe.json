@@ -1,0 +1,91 @@
+{
+  "full_resolution_crop_completed": true,
+  "source": "CA_LosAngeles_1_B23",
+  "bounds": [
+    -13156123.33,
+    3997462.27,
+    -87.0,
+    -13156083.33,
+    3997502.27,
+    3455.0
+  ],
+  "data_nodes": 12,
+  "hierarchy_nodes": 2,
+  "new_requests": [
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/0-0-0-0.laz",
+      "bytes": 71047
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/1-1-0-0.laz",
+      "bytes": 47012
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/10-783-351-505.laz",
+      "bytes": 406852
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/2-3-1-1.laz",
+      "bytes": 84656
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/3-6-2-3.laz",
+      "bytes": 37277
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/4-12-5-7.laz",
+      "bytes": 130905
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/5-24-10-15.laz",
+      "bytes": 112785
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/6-48-21-31.laz",
+      "bytes": 277777
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/7-97-43-63.laz",
+      "bytes": 247844
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/8-195-87-126.laz",
+      "bytes": 293226
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/9-391-175-252.laz",
+      "bytes": 304331
+    }
+  ],
+  "new_bytes": 2013712,
+  "point_count": 14747,
+  "classes": {
+    "1": 9781,
+    "2": 4951,
+    "7": 4,
+    "18": 11
+  },
+  "z_range": [
+    7.389999999999873,
+    134.53999999999996
+  ],
+  "fusion_performed": false,
+  "existing_crop_points": 14747,
+  "existing_z_range": [
+    7.390000000000001,
+    134.54
+  ],
+  "ground_check_unregistered": {
+    "pairs_within_0_5_projected_m": 4951,
+    "median_new_minus_old_z": -6.394884621840902e-14,
+    "q05": -1.4566126083082054e-13,
+    "q95": 7.283063041541027e-14,
+    "note": "Diagnostic only: source and target Z references remain unresolved; no datum correction or ICP has been applied."
+  },
+  "source_overlap_check": {
+    "comparison": "XYZ at 0.01 source-coordinate scale plus original LAS classification, including multiplicity",
+    "identical_records": true,
+    "matching_count": 14747,
+    "conclusion": "Overlapping sample duplicates the existing input; no extra geometric resolution is demonstrated."
+  }
+}

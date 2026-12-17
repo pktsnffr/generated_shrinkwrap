@@ -65,6 +65,10 @@ def export_surface(output, surface, *, render=False, render_bounds=None, differe
         from lidar_difference import difference_map as compare
         compare(points_path or output/'preprocessed'/'points.npz',output/'surface'/'surface.stl',
                 output/'surface'/'surface_metadata.json',output/'difference')
+        if surface.get('mesh_type')=='lidar-roof-footprint-walls':
+            from lidar_validation import regional_report
+            regional_report(points_path or output/'preprocessed'/'points.npz',output/'surface'/'surface_metadata.json',
+                            output/'difference'/'point-differences.npz',output/'difference'/'regions.json')
     return volume
 
 

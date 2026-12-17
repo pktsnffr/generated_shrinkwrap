@@ -1,0 +1,148 @@
+{
+  "total": 11,
+  "items": [
+    {
+      "title": "USGS Lidar Point Cloud CA LosAngeles 2016 L4 6503 1731b LAS 2018",
+      "publicationDate": "2018-07-19",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/USGS_LPC_CA_LosAngeles_2016_LAS_2018/laz/USGS_LPC_CA_LosAngeles_2016_L4_6503_1731b_LAS_2018.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_2016/USGS_LPC_CA_LosAngeles_2016_L4_6503_1731b_LAS_2018_meta.xml",
+      "sizeInBytes": 4428459,
+      "boundingBox": {
+        "minX": -118.191562125,
+        "maxX": -118.182860942,
+        "minY": 33.756343528,
+        "maxY": 33.7635837212
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA LosAngeles 2016 L4 6503 1731c LAS 2018",
+      "publicationDate": "2018-07-19",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/USGS_LPC_CA_LosAngeles_2016_LAS_2018/laz/USGS_LPC_CA_LosAngeles_2016_L4_6503_1731c_LAS_2018.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_2016/USGS_LPC_CA_LosAngeles_2016_L4_6503_1731c_LAS_2018_meta.xml",
+      "sizeInBytes": 2807058,
+      "boundingBox": {
+        "minX": -118.182876709,
+        "maxX": -118.174176272,
+        "minY": 33.756356219,
+        "maxY": 33.7635972325
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA LosAngeles 2016 L4 6503 1736a LAS 2018",
+      "publicationDate": "2018-07-19",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/USGS_LPC_CA_LosAngeles_2016_LAS_2018/laz/USGS_LPC_CA_LosAngeles_2016_L4_6503_1736a_LAS_2018.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_2016/USGS_LPC_CA_LosAngeles_2016_L4_6503_1736a_LAS_2018_meta.xml",
+      "sizeInBytes": 9141204,
+      "boundingBox": {
+        "minX": -118.191578679,
+        "maxX": -118.182876742,
+        "minY": 33.76359726,
+        "maxY": 33.7708378713
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA LosAngeles 2016 L4 6503 1736d LAS 2018",
+      "publicationDate": "2018-07-19",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/USGS_LPC_CA_LosAngeles_2016_LAS_2018/laz/USGS_LPC_CA_LosAngeles_2016_L4_6503_1736d_LAS_2018.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_2016/USGS_LPC_CA_LosAngeles_2016_L4_6503_1736d_LAS_2018_meta.xml",
+      "sizeInBytes": 9110558,
+      "boundingBox": {
+        "minX": -118.182892512,
+        "maxX": -118.174191322,
+        "minY": 33.7636101445,
+        "maxY": 33.7708513838
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_LosAngeles_B23 11SLT039000373600",
+      "publicationDate": "2025-06-13",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_LosAngeles_B23/CA_LosAngeles_1_B23/LAZ/USGS_LPC_CA_LosAngeles_B23_11SLT039000373600.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_1_B23/USGS_LPC_CA_LosAngeles_B23_11SLT039000373600.xml",
+      "sizeInBytes": 33412983,
+      "boundingBox": {
+        "minX": -118.1878878715,
+        "maxX": -118.1769677225,
+        "minY": 33.7583818418,
+        "maxY": 33.7675025292
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_LosAngeles_B23 11SLT039000373700",
+      "publicationDate": "2025-06-13",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_LosAngeles_B23/CA_LosAngeles_1_B23/LAZ/USGS_LPC_CA_LosAngeles_B23_11SLT039000373700.laz",
+      "vendorMetaUrl": "https://thor-f5.er.usgs.gov/ngtoc/metadata/waf/elevation/lidar_point_cloud/laz/CA_LosAngeles_1_B23/USGS_LPC_CA_LosAngeles_B23_11SLT039000373700.xml",
+      "sizeInBytes": 58770793,
+      "boundingBox": {
+        "minX": -118.1880123372,
+        "maxX": -118.1770910027,
+        "minY": 33.7673991653,
+        "maxY": 33.7765198742
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_SCRIPPS_APR_2005 000032",
+      "publicationDate": "2014-09-29",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/legacy/CA_SCRIPPS_APR_2005/LAZ/USGS_LPC_CA_SCRIPPS_APR_2005_000032.laz",
+      "vendorMetaUrl": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/legacy/CA_SCRIPPS-APR_2005",
+      "sizeInBytes": 164065127,
+      "boundingBox": {
+        "minX": -118.187886,
+        "maxX": -118.1247277,
+        "minY": 33.7492166,
+        "maxY": 33.7691388
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_SCRIPPS_MAR_2006 000015",
+      "publicationDate": "2014-09-29",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/legacy/CA_SCRIPPS_MAR_2006/LAZ/USGS_LPC_CA_SCRIPPS_MAR_2006_000015.laz",
+      "vendorMetaUrl": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/legacy/CA_SCRIPPS-MAR_2006",
+      "sizeInBytes": 163886548,
+      "boundingBox": {
+        "minX": -118.1878444,
+        "maxX": -118.1247304,
+        "minY": 33.7492083,
+        "maxY": 33.7690582
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_SCRIPPS_OCT_2005 000032",
+      "publicationDate": "2014-09-29",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/legacy/CA_SCRIPPS_OCT_2005/LAZ/USGS_LPC_CA_SCRIPPS_OCT_2005_000032.laz",
+      "vendorMetaUrl": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/legacy/CA_SCRIPPS-OCT_2005",
+      "sizeInBytes": 172372136,
+      "boundingBox": {
+        "minX": -118.1878083,
+        "maxX": -118.1247666,
+        "minY": 33.7492083,
+        "maxY": 33.7670193
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_SCRIPPS_SEP_2004 000039",
+      "publicationDate": "2014-09-29",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/legacy/CA_SCRIPPS_SEP_2004/LAZ/USGS_LPC_CA_SCRIPPS_SEP_2004_000039.laz",
+      "vendorMetaUrl": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/legacy/CA_SCRIPPS-SEP_2004",
+      "sizeInBytes": 180780545,
+      "boundingBox": {
+        "minX": -118.187836,
+        "maxX": -118.124761,
+        "minY": 33.7491971,
+        "maxY": 33.7677471
+      }
+    },
+    {
+      "title": "USGS Lidar Point Cloud CA_West_Coast_LiDAR_2016_B16 11SLT39003736",
+      "publicationDate": "2017-10-10",
+      "downloadURL": "https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/CA_West_Coast_LiDAR_2016_B16/CA_WestCoastElNinoUTM11_2016/LAZ/USGS_LPC_CA_West_Coast_LiDAR_2016_B16_11SLT39003736.laz",
+      "vendorMetaUrl": "https://prd-tnm.s3.amazonaws.com/index.html?prefix=StagedProducts/Elevation/metadata/CA_West_Coast_LiDAR_2016_B16/CA_WestCoastElNinoUTM11_2016",
+      "sizeInBytes": 110871864,
+      "boundingBox": {
+        "minX": -118.18791298297373,
+        "maxX": -118.17163112876055,
+        "minY": 33.762890505241955,
+        "maxY": 33.769373517358964
+      }
+    }
+  ]
+}
