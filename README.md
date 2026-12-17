@@ -4,6 +4,9 @@ Generate a simplified infrastructure surface and closed air-volume STL from
 LiDAR, with Microsoft building outlines, OSM fallback, and an optional elevation
 GeoTIFF overlay. LiDAR supplies the geometry; footprints guide supported walls.
 
+## DOWNLOAD
+[ZIP file](https://github.com/pktsnffr/generated_shrinkwrap/archive/refs/tags/0.0.1.zip)
+
 ## Run
 
 Install Python 3.10+ and `pip install -r requirements.txt`, then use a fresh output directory:
