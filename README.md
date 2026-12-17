@@ -71,7 +71,7 @@ Validation inputs: `64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz` and `991f5e00-a305
 
 ![Setting comparison](examples/roof-validation/comparison.png)
 
-<details>
+
 <summary>All validation images</summary>
 
 ### Tightness 0.35, refinement 1
@@ -122,7 +122,7 @@ Validation inputs: `64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz` and `991f5e00-a305
 
 ![Terrain contour](examples/roof-validation/terrain-contour.png)
 
-</details>
+
 
 | Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below |
 |---|---|---|---|---|---|
