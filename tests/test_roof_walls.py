@@ -60,3 +60,13 @@ class RoofWallTests(unittest.TestCase):
     def test_invalid_controls_are_rejected(self):
         for args in [(80,float('nan'),2),(80,.85,1.5),(80.5,.85,2),(300,.85,2)]:
             with self.subTest(args=args),self.assertRaises(ValueError):validate_settings(*args)
+
+    def test_unattached_vegetation_outside_wall_is_not_flattened_to_ground(self):
+        p,g=self.cloud()
+        x,y=np.meshgrid(np.arange(26,28.1,.2),np.arange(15,21.1,.2))
+        extra=np.c_[x.ravel(),y.ravel(),np.full(x.size,7.)]
+        p=np.r_[p,extra];g=np.r_[g,np.full(len(extra),4)]
+        v,_,_,_,stats=wall_mesh(p,g,[{'id':'ms','source':'microsoft','geometry':box(10,10,25,25)}],16,.85,1)
+        near=(v[:,0]>26)&(v[:,0]<27.5)&(v[:,1]>15)&(v[:,1]<21)
+        self.assertTrue(near.any());self.assertGreater(v[near,2].max(),1)
+        self.assertEqual(stats['merged_collar_vertices'],0)

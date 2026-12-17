@@ -4,11 +4,13 @@ from pathlib import Path
 import numpy as np
 import shapely
 from shapely.geometry import box
+from shapely.strtree import STRtree
 from scipy.interpolate import RegularGridInterpolator, NearestNDInterpolator
 from scipy.ndimage import gaussian_filter, median_filter, label
 from scipy.spatial import cKDTree
 import triangle
 from lidar_building_mesh import ground_grid, lidar_bounds, load_footprints
+from lidar_wall_fit import roof_samples,fit_outline,roof_heights
 
 
 DEFAULT_RESOLUTION = 80
@@ -111,58 +113,87 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
         if len(elevated)<4 or coverage<.1 or density==0 or shadow>.85:
             rejected.append({'id':f['id'],'elevated_returns':len(elevated),'coverage':coverage,'floor_density_ratio':shadow});continue
         roof=p[elevated]
-        # Upper XY samples reject wall returns at the same local roof position.
-        bins_roof=np.floor((roof[:,:2]-low)/max(cell*.5,.5)).astype(int)
-        _,inverse=np.unique(bins_roof,axis=0,return_inverse=True)
-        heights=np.full(inverse.max()+1,-np.inf);np.maximum.at(heights,inverse,roof[:,2])
-        winners=np.full(len(heights),len(roof));topids=np.flatnonzero(roof[:,2]==heights[inverse]);np.minimum.at(winners,inverse[topids],topids)
-        samples=roof[winners]
-        if len(samples)>=8:
-            _,neighbours=cKDTree(samples[:,:2]).query(samples[:,:2],k=8)
-            median=np.median(samples[neighbours,2],axis=1)
-            keep=(samples[:,2]<=median+5)&(samples[:,2]>=median-3)
-            if keep.sum()>=4:samples=samples[keep]
+        samples=roof_samples(roof,low,max(cell*.5,.5))
         f=dict(f);f.update(samples=samples,shadow=shadow,coverage=coverage);supported.append(f)
-    domain=box(x[0],y[0],x[-1],y[-1]);coords=[];segments=[];lookup={}
+    domain=box(x[0],y[0],x[-1],y[-1])
+    for i,f in enumerate(supported):
+        neighbors=[other['geometry'] for j,other in enumerate(supported) if j!=i]
+        fitted,fit=fit_outline(f['geometry'],f['samples'],p,gr,index,ground,neighbors,
+                               max_shift=min(5.,cell),spacing=min(1.,cell*.25))
+        if not domain.contains(fitted):fitted=f['geometry'];fit['attached_returns']=0;fit['fitted_area']=float(fitted.area)
+        snapped=shapely.set_precision(fitted,.01)
+        if snapped.geom_type=='MultiPolygon':snapped=max(snapped.geoms,key=lambda part:part.intersection(f['geometry']).area)
+        if snapped.is_empty:snapped=f['geometry']
+        f['geometry']=snapped;fit['fitted_area']=float(snapped.area);f['wall_fit']=fit
+        ids=index.within_bounds(fitted.bounds)
+        ids=ids[shapely.contains_xy(fitted,p[ids,0],p[ids,1])]
+        ids=ids[np.isin(gr[ids],(0,5))&(p[ids,2]>ground(p[ids][:,[1,0]])+2)]
+        f['samples']=roof_samples(p[ids],low,max(.5,min(cell*.5,1.5)))
+    # Preserve coherent but unattached elevated features beside a wall as their
+    # own measured surface constraints. Ambiguous evidence must not be deleted.
+    guard_ids=[]
+    for f in supported:
+        halo=f['geometry'].buffer(min(3.,cell))
+        ids=index.within_bounds(halo.bounds)
+        ids=ids[np.isin(gr[ids],(0,5))]
+        q=p[ids]
+        ids=ids[shapely.contains_xy(halo,q[:,0],q[:,1])&(q[:,2]>ground(q[:,[1,0]])+2)]
+        guard_ids.extend(ids)
+    guards=np.empty((0,3))
+    if guard_ids:
+        ids=np.unique(guard_ids);q=p[ids]
+        outlines=STRtree([f['geometry'] for f in supported]);inside=np.zeros(len(q),bool)
+        hit=outlines.query(shapely.points(q[:,0],q[:,1]),predicate='dwithin',distance=.02)
+        if hit.size:inside[np.unique(hit[0])]=True
+        q=q[~inside]
+        if len(q):
+            guards=roof_samples(q,low,max(.5,min(1.,cell*.25)))
+            if len(guards)>=3:
+                distances,nn=cKDTree(guards[:,:2]).query(guards[:,:2],k=min(5,len(guards)))
+                consistent=(distances<=2)&(np.abs(guards[nn,2]-guards[:,None,2])<=3)
+                guards=guards[consistent.sum(axis=1)>=3]
+            else:guards=np.empty((0,3))
+    coords=[];segments=[];lookup={}
     def node(q):
-        key=tuple(np.round(np.asarray(q)-low,5))
+        key=tuple(np.round(np.asarray(q)-low,3))
         if key not in lookup:lookup[key]=len(coords);coords.append(key)
         return lookup[key]
     for geom in [domain]+[f['geometry'] for f in supported]:
         for ring in [geom.exterior]+list(geom.interiors):
             a=np.asarray(ring.coords)
             for u,v in zip(a,a[1:]):
-                steps=max(1,int(np.ceil(np.linalg.norm(v-u)/max(cell*.6,.5))))
+                steps=max(1,int(np.ceil(np.linalg.norm(v-u)/max(min(cell*.6,1.5),.5))))
                 line=np.linspace(u,v,steps+1)
-                for u1,v1 in zip(line,line[1:]):segments.append([node(u1),node(v1)])
+                for u1,v1 in zip(line,line[1:]):
+                    a1,b1=node(u1),node(v1)
+                    if a1!=b1:segments.append([a1,b1])
     for q in query:node(q)
+    adaptive=0
+    for f in supported:
+        samples=f['samples'];_,nn=cKDTree(samples[:,:2]).query(samples[:,:2],k=min(8,len(samples)))
+        if nn.ndim==1:nn=nn[:,None]
+        varying=np.ptp(samples[nn,2],axis=1)>1
+        interior=f['geometry'].buffer(-.15)
+        varying &= shapely.contains_xy(interior,samples[:,0],samples[:,1])
+        for q in samples[varying,:2]:node(q);adaptive+=1
+    guard_nodes={}
+    for gx,gy,gz in guards:guard_nodes[node((gx,gy))]=float(gz)
     result=triangle.triangulate({'vertices':np.array(coords),'segments':np.array(segments)},'pQ')
     xy=result['vertices']+low;tri=result['triangles'];labels=np.full(len(tri),-1,dtype=int)
     center=xy[tri].mean(axis=1)
     for i,f in enumerate(supported):labels[shapely.contains_xy(f['geometry'],center[:,0],center[:,1])]=i
     base=surface(xy[:,[1,0]])
     ground_z=ground(xy[:,[1,0]])
-    xy_points=shapely.points(xy[:,0],xy[:,1]) if supported else None
+    for node_id,height in guard_nodes.items():base[node_id]=max(base[node_id],height)
     roofs={}
-    collar=max(.5,cell*(1.3-.6*tightness)); merged=0
+    wall_base_vertices=0
     for i,f in enumerate(supported):
-        used=np.unique(tri[labels==i]);samples=f['samples'];tree=cKDTree(samples[:,:2])
-        d,idx=tree.query(xy[used],k=min(16,len(samples)))
-        if d.ndim==1:d=d[:,None];idx=idx[:,None]
-        weights=1/np.maximum(d,.15)**2
-        local=samples[idx,2]
-        # Prefer the upper local cluster so facade hits do not pull eaves down.
-        weights*=local>=np.quantile(local,.8,axis=1)[:,None]-3
-        z=np.sum(weights*local,axis=1)/weights.sum(axis=1)
-        # Neighbour filtering removes isolated high spikes without imposing a
-        # common roof elevation. Conservative tightening blends toward local max.
-        z=tightness*z+(1-tightness)*np.quantile(local,.75,axis=1)
+        used=np.unique(tri[labels==i])
+        z=roof_heights(f['samples'],xy[used],tightness)
         roofs[i]=dict(zip(used,np.maximum(z,ground_z[used]+.2)))
-        near=shapely.dwithin(f['geometry'],xy_points,collar)
-        roofnodes=np.zeros(len(xy),bool);roofnodes[used]=True
-        # Merge the narrow footprint collar into the supported wall base. The
-        # original returns are retained in preprocessed/points.npz for auditing.
-        near|=roofnodes;merged+=int(near.sum());base[near]=ground_z[near]
+        # Only the supported wall's own base is grounded. Exterior returns are
+        # never unconditionally lowered; accepted attachments changed the outline.
+        base[used]=ground_z[used];wall_base_vertices+=len(used)
     vertices=np.c_[xy,base].tolist();faces=[];roofnodes={}
     def roofnode(i,j):
         key=(int(i),int(j))
@@ -182,10 +213,10 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
     boundary=np.unique(np.array(list(edges)).ravel()); c=xy[boundary].mean(axis=0)
     perimeter=boundary[np.argsort(np.arctan2(xy[boundary,1]-c[1],xy[boundary,0]-c[0]))]
     stats={'supported_buildings':len(supported),'rejected_buildings':rejected,'roof_model':'local LiDAR upper samples, variable height',
-           'buildings':[{'id':f['id'],'source':f['source'],'floor_density_ratio':f['shadow'],'coverage':f['coverage']} for f in supported],
-           'spike_cells_removed':spikes,'primitive_components':primitives,'merged_collar_vertices':merged,
+           'buildings':[{'id':f['id'],'source':f['source'],'floor_density_ratio':f['shadow'],'coverage':f['coverage'],'wall_fit':f['wall_fit'],'fitted_outline_xy':json.loads(shapely.to_geojson(f['geometry']))} for f in supported],
+           'spike_cells_removed':spikes,'primitive_components':primitives,'merged_collar_vertices':0,'grounded_building_vertices':wall_base_vertices,'adaptive_roof_vertices':adaptive,'unattached_feature_guards':len(guard_nodes),
            'tightness':tightness,'refinement':refinement,'effective_resolution':n,
-           'note':'Regularized approximation: smoothing and wall-collar merging can move surfaces through returns. Inspect signed difference maps.'}
+           'note':'Regularized approximation: bounded LiDAR-supported outline fitting and smoothing can move surfaces through returns. Inspect signed difference maps.'}
     return np.array(vertices),np.array(faces),perimeter,(x,y,top),stats
 
 
@@ -202,5 +233,5 @@ def generate_wall_surface(input_path,output_dir,*,resolution=DEFAULT_RESOLUTION,
     origin=[float(x[0]),float(y[0]),float(v[:,2].min())];out.mkdir(parents=True)
     np.savez_compressed(out/'surface.npz',vertices=v,faces=f,perimeter=perimeter,x=x,y=y,z=z)
     _write_footprint_stl(out/'surface.stl',v,f,origin);_write_footprint_preview(out/'surface.png',v,f)
-    result={'mesh_origin':origin,'triangle_count':len(f),'footprint_guidance':stats,'input_point_count':len(points),'mesh_type':'lidar-roof-footprint-walls','units':{'x':'m','y':'m','z':'m'}}
+    result={'crs':meta.get('crs_wkt') or meta['crs'],'mesh_origin':origin,'triangle_count':len(f),'footprint_guidance':stats,'input_point_count':len(points),'mesh_type':'lidar-roof-footprint-walls','units':{'x':'m','y':'m','z':'m'}}
     (out/'surface_metadata.json').write_text(json.dumps(result,indent=2)+'\n');return result
