@@ -83,7 +83,10 @@ any output.
 PDAL is not installed in this task's runtime, so the generated full-AOI PDAL
 pipeline was not executed. The small full-density EPT crop above was actually
 fetched and decoded with laspy. The investigation does not claim that the full
-4.3-million-point AOI has been streamed or merged.
+4.3-million-point AOI has been streamed or merged. The mesher still loads a
+bounded AOI into memory: streaming acquisition does not make reconstruction
+out-of-core. Large-area use needs tiled processing with context halos and seam
+validation, which this source-crop planner does not implement.
 
 ## Alignment and geometry refinement
 
