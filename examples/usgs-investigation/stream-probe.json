@@ -1,0 +1,54 @@
+{
+  "query_bounds_3857": [
+    -13156123.33,
+    3997462.27,
+    -5.0,
+    -13156083.33,
+    3997502.27,
+    150.0
+  ],
+  "hierarchy_requests": 2,
+  "partial_probe_only": true,
+  "full_resolution_crop_completed": false,
+  "node": "11-1566-703-1010",
+  "node_points": 57773,
+  "points_in_query": 6458,
+  "sample_bounds": [
+    [
+      -13156123.33,
+      3997462.27,
+      9.690000000000055
+    ],
+    [
+      -13156083.33,
+      3997502.27,
+      66.68000000000006
+    ]
+  ],
+  "classes": {
+    "1": 1935,
+    "2": 4522,
+    "7": 1
+  },
+  "z_datum": "not established from EPT descriptor",
+  "xyz_scale": [
+    0.01,
+    0.01,
+    0.01
+  ],
+  "requests": [
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-hierarchy/0-0-0-0.json",
+      "bytes": 560133
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-hierarchy/8-195-87-126.json",
+      "bytes": 4732
+    },
+    {
+      "url": "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept-data/11-1566-703-1010.laz",
+      "bytes": 292019
+    }
+  ],
+  "total_bytes": 856884
+}

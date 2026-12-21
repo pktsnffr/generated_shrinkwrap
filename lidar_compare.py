@@ -26,7 +26,14 @@ def gallery(output,readme,terrain=None,preprocessed=None):
                 'volume_paired_edges':v['watertight_edges'],
                 'stl_sha256':hashlib.sha256((folder/'surface/surface.stl').read_bytes()).hexdigest(),
                 'comparison':{k:diff[k] for k in ('non_noise_matched','non_noise_outside_stl_xy','above_1m','below_minus_1m','min_m','max_m')}})
-            rows.append(f"| {t} | {r} | {meta['triangle_count']} | {meta['footprint_guidance']['supported_buildings']} | {diff['above_1m']} | {diff['below_minus_1m']} |")
+            regional=folder/'difference/regions.json'
+            checks=json.loads(regional.read_text()) if regional.is_file() else {}
+            results[-1]['regional_validation']=checks
+            cohorts=checks.get('nearest_triangle_3d',{}).get('cohorts',{})
+            roof=cohorts.get('roof_core_upper_returns',{}).get('after',{}).get('p95_m')
+            wall=cohorts.get('source_exterior_wall_band',{}).get('after',{}).get('p95_m')
+            roof_label=f'{roof:.2f}' if roof is not None else 'n/a';wall_label=f'{wall:.2f}' if wall is not None else 'n/a'
+            rows.append(f"| {t} | {r} | {meta['triangle_count']} | {meta['footprint_guidance']['supported_buildings']} | {diff['above_1m']} | {diff['below_minus_1m']} | {roof_label} | {wall_label} |")
             lines.extend([f'### Tightness {t}, refinement {r}',''])
             for src,kind in [('surface/vertices.png','vertices'),('surface/detail.png','detail'),('surface/surface.png','top-view'),('difference/difference-map.png','difference')]:
                 target=destination/f'{name}-{kind}.png';shutil.copyfile(folder/src,target)
@@ -46,8 +53,8 @@ def gallery(output,readme,terrain=None,preprocessed=None):
     for ax,(t,r) in zip(fig.subplots(2,2).ravel(),[(.35,1),(.35,2),(.85,1),(.85,2)]):
         ax.imshow(imread(destination/f't{t}-r{r}-detail.png'));ax.set_title(f'Tightness {t}, refinement {r}');ax.axis('off')
     fig.savefig(destination/'comparison.png',dpi=120)
-    lines.extend(['| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below |','|---|---|---|---|---|---|',*rows,'',
-        'Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.','<!-- roof-validation:end -->'])
+    lines.extend(['| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below | Roof-core p95 3D (m) | Exterior-band p95 3D (m) |','|---|---|---|---|---|---|---|---|',*rows,'',
+        'Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. The 3D columns use up to 128 deterministic samples per region; accepted-outline changes can change the sampled cohort. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.','<!-- roof-validation:end -->'])
     text=readme.read_text();start=text.find('<!-- roof-validation:start -->')
     if start>=0:text=text[:start]+text[text.index('<!-- roof-validation:end -->',start)+len('<!-- roof-validation:end -->'):]
     readme.write_text(text.rstrip()+'\n\n'+'\n'.join(lines)+'\n')

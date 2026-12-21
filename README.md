@@ -28,12 +28,14 @@ tiles. Classification images are optional with `--classification-previews`.
 1. Preserve original returns and classifications in `preprocessed/points.npz`.
 2. Require elevated LiDAR coverage and lower ground-return density inside a
    building outline than in its surrounding ring before generating walls.
-3. Fit varying roof heights from local upper LiDAR samples. Merge the narrow
-   wall collar, suppress spikes, and smooth other features on a bounded grid.
+3. Fit walls to connected, height-consistent LiDAR evidence near each outline.
+   Preserve coherent unattached features, adaptively refine roof breaks, and
+   suppress spikes while smoothing other features on a bounded grid.
    Compact residuals may become ellipsoids; known LAS bridge, water and building
    regions are protected from that primitive substitution.
 4. Export the surface and air volume; check paired edges and winding after STL
-   rounding. Optional maps compare each return to the exported top surface.
+   rounding. Optional maps compare each return to the exported top surface; regional reports
+   also sample exact 3D nearest-triangle distances.
 
 | Output | Purpose |
 |---|---|
@@ -45,13 +47,22 @@ tiles. Classification images are optional with `--classification-previews`.
 
 Roads, terrain, vegetation and other objects follow the regularized scan surface;
 bridge undersides and overhangs are not reconstructed. Smoothing sacrifices small
-features and exact point contact. The selected validation setting has 402,795
+features and exact point contact. The selected validation setting has 115,049
 returns more than 1 m above the surface; lower returns can indicate occlusion or
 overwrap. The floor-shadow test is a ground-density proxy, not an optical shadow.
 Paired edges alone do not prove absence of self-intersection. Check source units
 and datums: the supplied scan has no declared elevation unit, so metre values
 are assumed. Detailed formats and legacy commands are in [the reference](docs/reference.md);
-[the optimization review](docs/optimization.md) records performance and geometry checks.
+[the wall-fit assessment](docs/wall-fit-validation.md) records current geometry checks.
+The [optimization review](docs/optimization.md) preserves an earlier benchmark.
+
+## USGS data access
+
+[National Map streaming and alignment](docs/usgs-streaming.md) documents tested
+EPT access and the `lidar_usgs.py` discovery/crop planner. The tested USGS window
+duplicates all 14,747 existing XYZ/classification records, so re-downloading it
+adds no measured detail. New surveys require reference-system and epoch checks
+before fusion; the planner deliberately creates a source crop only.
 
 ## Reproduce validation
 
@@ -127,12 +138,12 @@ Validation inputs: `64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz` and `991f5e00-a305
 
 
 
-| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below |
-|---|---|---|---|---|---|
-| 0.35 | 1 | 25456 | 132 | 531145 | 1973184 |
-| 0.35 | 2 | 74820 | 133 | 485597 | 1725362 |
-| 0.85 | 1 | 25456 | 132 | 454147 | 2032182 |
-| 0.85 | 2 | 74820 | 133 | 402795 | 1577807 |
+| Tightness | Refinement | Triangles | Buildings | Returns >1 m above | Returns >1 m below | Roof-core p95 3D (m) | Exterior-band p95 3D (m) |
+|---|---|---|---|---|---|---|---|
+| 0.35 | 1 | 164638 | 132 | 122203 | 2380562 | 1.63 | 2.25 |
+| 0.35 | 2 | 202394 | 133 | 160819 | 2002017 | 1.26 | 2.47 |
+| 0.85 | 1 | 164638 | 132 | 92454 | 2298552 | 1.61 | 2.19 |
+| 0.85 | 2 | 202394 | 133 | 115049 | 1799129 | 1.25 | 2.38 |
 
-Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.
+Smoothing intentionally relaxes point contact. Below-surface returns include occlusion and overwrap; above-surface returns indicate geometry simplified below measurements. Neither is a 3D completeness metric. The 3D columns use up to 128 deterministic samples per region; accepted-outline changes can change the sampled cohort. Elevation units are assumed metres because the LAS does not declare them. Floor-shadow support means a deficit of classified-ground density, not an optical shadow.
 <!-- roof-validation:end -->

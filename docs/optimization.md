@@ -1,6 +1,8 @@
-# Pipeline optimization review
+# Historical pipeline optimization review
 
-The current model uses resolution 80, tightness 0.85, and refinement 2. These
+This benchmark predates the LiDAR-evidence wall-fitting rewrite. It describes
+the optimization of the earlier model, not the runtime or geometry of the current
+wall fitter. The tested model used resolution 80, tightness 0.85, and refinement 2. These
 controls have one definition in `lidar_roof_surface.py`, shared by the API, CLI,
 and comparison runner. Invalid controls and clearance fail before preprocessing.
 
@@ -39,7 +41,7 @@ infrastructure case because this scan has only ground, unclassified and noise
 returns.
 
 Raw timings, the STL fingerprint and output checks are in
-[optimization.json](../examples/roof-validation/optimization.json). The full
+[optimization.json](../examples/roof-validation/historical-optimization.json). The full
 66-test suite passed, followed by focused pipeline checks after the final input
 validation change. Geometry limitations and the complete image gallery remain
 in [the README](../README.md).
