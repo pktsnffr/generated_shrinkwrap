@@ -1,0 +1,150 @@
+{
+  "scope": "Read every file and raster band; decimated offline mesh/volume smoke for legacy scans; reuse full current bridge/building runs. This is functional validation, not a geometry-quality sweep.",
+  "unique_files": 8,
+  "uploaded_copies": 11,
+  "files": [
+    {
+      "name": "8118191c-1b71-419b-b1de-4eb6295db65c.laz",
+      "sha256": "fbf8f0d86bf6ddbb53d1f15cd2e0f1399ac9bf64af4bdadb3bbb8c2fcddc70d8",
+      "copies": [
+        "/workspace/attachments/444c7e33-2854-4b8c-9375-9250ed4814c2/8118191c-1b71-419b-b1de-4eb6295db65c.laz",
+        "/workspace/attachments/54582e54-dfc6-41a9-afc2-573da4bd752b/8118191c-1b71-419b-b1de-4eb6295db65c.laz",
+        "/workspace/attachments/5bd61afd-d0ad-4dc4-8ef8-d29ae597ba1c/8118191c-1b71-419b-b1de-4eb6295db65c.laz"
+      ],
+      "points": 670141,
+      "crs": "EPSG:3857",
+      "warnings": [
+        "8118191c-1b71-419b-b1de-4eb6295db65c.laz has no declared elevation unit. Assuming metres for metric conversion. Use --z-unit to specify it."
+      ],
+      "validation": "25k-return, 32-grid offline smoke (no footprint retrieval)",
+      "output": "/workspace/upload-smoke-final/8118191c-1b71-419b-b1de-4eb6295db65c",
+      "status": "pass"
+    },
+    {
+      "name": "64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz",
+      "sha256": "9f78859eae5a38a5082fcfd3449674abbe7f66b062ddeec9208a6b34d580998d",
+      "copies": [
+        "/workspace/attachments/54e4a2c4-1a60-42ce-81bf-2770368d41cd/64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz"
+      ],
+      "points": 4306047,
+      "crs": "EPSG:3857",
+      "warnings": [
+        "64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz has no declared elevation unit. Assuming metres for metric conversion. Use --z-unit to specify it."
+      ],
+      "validation": "reused full-resolution run",
+      "output": "/workspace/bridge-building-regression",
+      "status": "pass"
+    },
+    {
+      "name": "aab51b6a-4461-498d-85e4-6d597260d940.laz",
+      "sha256": "7814ffdfde13b7d8d1e44ebf136279577b1867046eeb9b23e67dc236c8f757c2",
+      "copies": [
+        "/workspace/attachments/58d9466e-3ebd-4d80-b358-7089cfd40e91/aab51b6a-4461-498d-85e4-6d597260d940.laz"
+      ],
+      "points": 2315103,
+      "crs": "EPSG:3857",
+      "warnings": [
+        "aab51b6a-4461-498d-85e4-6d597260d940.laz has no declared elevation unit. Assuming metres for metric conversion. Use --z-unit to specify it."
+      ],
+      "validation": "reused full-resolution run",
+      "output": "/workspace/bridge-components-release",
+      "status": "pass"
+    },
+    {
+      "name": "5b702a31-06df-45b7-8904-7924b9ad9f50.laz",
+      "sha256": "e75848fb39ddf01b6133c5b9259e6bb3e763012a521ba72a3df81ceac1ec20f9",
+      "copies": [
+        "/workspace/attachments/7b88d858-f89a-4bb1-8fe3-9fe8a67d5134/5b702a31-06df-45b7-8904-7924b9ad9f50.laz"
+      ],
+      "points": 5026219,
+      "crs": "EPSG:3857",
+      "warnings": [
+        "5b702a31-06df-45b7-8904-7924b9ad9f50.laz has no declared elevation unit. Assuming metres for metric conversion. Use --z-unit to specify it."
+      ],
+      "validation": "25k-return, 32-grid offline smoke (no footprint retrieval)",
+      "output": "/workspace/upload-smoke-final/5b702a31-06df-45b7-8904-7924b9ad9f50",
+      "status": "pass"
+    },
+    {
+      "name": "aa1c0ced-5ef8-46ee-ad18-526a9e8e5eb9.laz",
+      "sha256": "707eb4d0c90c8176aff45d6c008c0bef9547148fbaaaed8f8f8b86777c195dac",
+      "copies": [
+        "/workspace/attachments/820319ad-e197-47a2-bea9-fcbb401f6552/aa1c0ced-5ef8-46ee-ad18-526a9e8e5eb9.laz"
+      ],
+      "points": 867336,
+      "crs": "EPSG:3857",
+      "warnings": [
+        "aa1c0ced-5ef8-46ee-ad18-526a9e8e5eb9.laz has no declared elevation unit. Assuming metres for metric conversion. Use --z-unit to specify it."
+      ],
+      "validation": "25k-return, 32-grid offline smoke (no footprint retrieval)",
+      "output": "/workspace/upload-smoke-final/aa1c0ced-5ef8-46ee-ad18-526a9e8e5eb9",
+      "status": "pass"
+    },
+    {
+      "name": "ba4d57e1-76bd-470f-a9ce-cc54b73c08f0.tif",
+      "sha256": "0c9c800430f20c9627fc951cd548276d2816951756ba60fa02259a4cd82ba25d",
+      "copies": [
+        "/workspace/attachments/84871ef3-9b9b-4efa-9db1-001103e603cf/ba4d57e1-76bd-470f-a9ce-cc54b73c08f0.tif"
+      ],
+      "shape": [
+        419,
+        843
+      ],
+      "bands": 6,
+      "crs": "EPSG:3857",
+      "status": "pass"
+    },
+    {
+      "name": "3fddfc1b-7756-4757-a934-4f089b774f25.tif",
+      "sha256": "1cec79410102305f6b61c7ff5a70d534ac22720dad9bf05a7176b4ec8cc0fc2c",
+      "copies": [
+        "/workspace/attachments/96b3ad38-35df-4538-bb6f-ed89a2351807/3fddfc1b-7756-4757-a934-4f089b774f25.tif",
+        "/workspace/attachments/a1bf0daa-fb06-4ea6-8030-69e07fb496e1/3fddfc1b-7756-4757-a934-4f089b774f25.tif"
+      ],
+      "shape": [
+        354,
+        498
+      ],
+      "bands": 6,
+      "crs": "EPSG:3857",
+      "status": "pass"
+    },
+    {
+      "name": "991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif",
+      "sha256": "14bfde1c3ad94e7f64bd5ff87c987ef8aed24301971731d1f9ca2ca6cafd2b41",
+      "copies": [
+        "/workspace/attachments/a377412f-4f5a-4ecf-a671-dd9c1bbd9071/991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif"
+      ],
+      "shape": [
+        655,
+        783
+      ],
+      "bands": 6,
+      "crs": "EPSG:3857",
+      "status": "pass"
+    }
+  ],
+  "overlapping_pairs": [
+    {
+      "laz": "8118191c-1b71-419b-b1de-4eb6295db65c.laz",
+      "tif": "3fddfc1b-7756-4757-a934-4f089b774f25.tif"
+    },
+    {
+      "laz": "64a30d2b-d17e-40ee-9622-79d02d3e53ce.laz",
+      "tif": "991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif"
+    },
+    {
+      "laz": "aab51b6a-4461-498d-85e4-6d597260d940.laz",
+      "tif": "ba4d57e1-76bd-470f-a9ce-cc54b73c08f0.tif"
+    },
+    {
+      "laz": "5b702a31-06df-45b7-8904-7924b9ad9f50.laz",
+      "tif": "991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif"
+    },
+    {
+      "laz": "aa1c0ced-5ef8-46ee-ad18-526a9e8e5eb9.laz",
+      "tif": "991f5e00-a305-43f6-9ea3-8e3af7bb5578.tif"
+    }
+  ],
+  "passed": true
+}

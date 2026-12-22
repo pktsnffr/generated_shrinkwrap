@@ -227,9 +227,11 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
     return np.array(vertices),np.array(faces),perimeter,(x,y,top),stats
 
 
-def generate_wall_surface(input_path,output_dir,*,resolution=DEFAULT_RESOLUTION,tightness=DEFAULT_TIGHTNESS,refinement=DEFAULT_REFINEMENT):
+def generate_wall_surface(input_path,output_dir,*,resolution=DEFAULT_RESOLUTION,tightness=DEFAULT_TIGHTNESS,refinement=DEFAULT_REFINEMENT,bridge_options=None):
     from lidar_surface import _write_footprint_stl,_write_footprint_preview
+    from lidar_bridge import BridgeOptions,reconstruct,apply_components,combine_surface
     validate_settings(resolution,tightness,refinement)
+    options=bridge_options or BridgeOptions();options.validate()
     p=Path(input_path);out=Path(output_dir)
     if out.exists():raise ValueError('Choose a new output directory')
     with np.load(p) as a:points=a['points'];groups=a['classification_group']
@@ -237,8 +239,26 @@ def generate_wall_surface(input_path,output_dir,*,resolution=DEFAULT_RESOLUTION,
     loaded=load_footprints(p.parent,meta.get('crs_wkt') or meta['crs'],(*lo,*hi))
     if loaded is None:loaded=([],{})
     v,f,perimeter,(x,y,z),stats=wall_mesh(points,groups,loaded[0],resolution,tightness,refinement)
+    bridge=reconstruct(points,groups,loaded[0],options)
+    extras={};component_stats=None
+    if bridge is not None:
+        v,component_stats=apply_components(v,f,perimeter,(x,y,z),points,groups,stats['buildings'],bridge,tightness)
+        v,f,solid,floor=combine_surface(v,f,perimeter,bridge)
+        mesh=solid.to_mesh64()
+        extras={'solid_vertices':np.asarray(mesh.vert_properties)[:,:3]+bridge['origin'],
+                'solid_faces':np.asarray(mesh.tri_verts),'solid_floor':floor+bridge['origin'][2]}
     origin=[float(x[0]),float(y[0]),float(v[:,2].min())];out.mkdir(parents=True)
-    np.savez_compressed(out/'surface.npz',vertices=v,faces=f,perimeter=perimeter,x=x,y=y,z=z)
+    if bridge is not None:
+        from lidar_mesh_volume import conform_stl_facets
+        local=(v-np.asarray(origin)).astype(np.float32)
+        facets=conform_stl_facets(local[f])
+        local,inverse=np.unique(facets.reshape(-1,3),axis=0,return_inverse=True)
+        v=local.astype(float)+origin;f=inverse.reshape(-1,3)
+        perimeter=np.empty(0,dtype=np.int64)
+    np.savez_compressed(out/'surface.npz',vertices=v,faces=f,perimeter=perimeter,x=x,y=y,z=z,**extras)
     _write_footprint_stl(out/'surface.stl',v,f,origin);_write_footprint_preview(out/'surface.png',v,f)
     result={'crs':meta.get('crs_wkt') or meta['crs'],'mesh_origin':origin,'triangle_count':len(f),'footprint_guidance':stats,'input_point_count':len(points),'mesh_type':'lidar-roof-footprint-walls','units':{'x':'m','y':'m','z':'m'}}
+    if component_stats is not None:
+        result['bridge_components']=component_stats
+        result['mesh_type']='lidar-component-surface'
     (out/'surface_metadata.json').write_text(json.dumps(result,indent=2)+'\n');return result

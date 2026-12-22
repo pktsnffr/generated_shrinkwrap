@@ -34,20 +34,25 @@ tiles. Classification images are optional with `--classification-previews`.
    suppress spikes while smoothing other features on a bounded grid.
    Compact residuals may become ellipsoids; known LAS bridge, water and building
    regions are protected from that primitive substitution.
-4. Export the surface and air volume; check paired edges and winding after STL
+4. For supported LAS bridge-deck regions, fit separate decks, cable tubes,
+   pylons and piers. Preserve unmatched bridge detail in local 3D cells and keep
+   terrain/water below the deck. Building outlines remain protected.
+5. Export the surface and air volume; check paired edges and winding after STL
    rounding. Optional maps compare each return to the exported top surface; regional reports
    also sample exact 3D nearest-triangle distances.
 
 | Output | Purpose |
 |---|---|
-| `surface/surface.stl` | Infrastructure top surface with supported building walls |
+| `surface/surface.stl` | Infrastructure surface, including independent bridge components |
 | `volume/volume.stl` | Closed air-volume boundary |
 | `surface/surface-3d.png` | Gray faces with height-colored vertices (`--render`) |
 | `difference/` | Signed differences, map and statistics (`--difference-map`) |
 | `terrain/terrain_contour.png` | Aligned LiDAR/TIF contour with WGS84 corner coordinates (`--terrain`) |
 
-Roads, terrain, vegetation and other objects follow the regularized scan surface;
-bridge undersides and overhangs are not reconstructed. Smoothing sacrifices small
+Roads, terrain, vegetation and other objects follow the regularized scan surface.
+Classified bridges use a separate component path; hidden deck thickness and cable
+diameter remain modeling assumptions. Other unmeasured overhangs are not recovered.
+Smoothing sacrifices small
 features and exact point contact. The selected validation setting has 115,049
 returns more than 1 m above the surface; lower returns can indicate occlusion or
 overwrap. The floor-shadow test is a ground-density proxy, not an optical shadow.
@@ -73,6 +78,54 @@ current validation pair, sampled exact 3D scene error improves from 0.543 m to
 ![Optimized detail](examples/optimization-pass/detail.png)
 
 ![Optimized point-versus-STL map](examples/optimization-pass/difference-map.png)
+
+</details>
+
+## Bridge components
+
+LAS bridge-deck classification activates independent bridge reconstruction.
+Deck and terrain can occupy the same XY position, cable stays remain separate,
+and the air volume is computed by subtracting assembled solids from its domain.
+Scans without supported classified decks retain the existing meshing path.
+The previous building scan produces **byte-identical surface and volume STLs**.
+
+`--bridge-deck-thickness 1` and `--bridge-cable-radius 0.20` control assumed hidden
+dimensions in metres. `--no-bridge-components` reproduces the legacy upper surface.
+Residual bridge detail uses 0.75 m cells with 1 cm overlap to avoid edge-only
+contacts. Full bridge previews support up to 400,000 facets. The TIF remains an
+aligned validation overlay, not an independent underside measurement.
+
+The [bridge validation report](docs/bridge-components.md) records clearance,
+building preservation, geometry accuracy, assumptions and reproduction commands.
+
+![Source, previous STL and component STL](examples/bridge-components/comparison.png)
+
+<details>
+<summary>All bridge validation images</summary>
+
+![Full component bridge](examples/bridge-components/bridge-3d.png)
+
+![Pipeline STL preview](examples/bridge-components/pipeline-3d.png)
+
+![Open midspan section](examples/bridge-components/clearance-section.png)
+
+![Bridge surface top view](examples/bridge-components/top-view.png)
+
+![Before difference map](examples/bridge-components/before-difference.png)
+
+![After difference map](examples/bridge-components/after-difference.png)
+
+![LiDAR contour](examples/bridge-components/lidar-contour.png)
+
+![LiDAR and TIF contour with geographic coordinates](examples/bridge-components/terrain-contour.png)
+
+![Unchanged building scan](examples/bridge-components/building-regression.png)
+
+![Original upload smoke surface](examples/bridge-components/smoke-original.png)
+
+![Second upload smoke surface](examples/bridge-components/smoke-second.png)
+
+![Legacy upload smoke surface](examples/bridge-components/smoke-legacy.png)
 
 </details>
 
