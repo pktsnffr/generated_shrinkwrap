@@ -5,7 +5,7 @@ LiDAR, with Microsoft building outlines, OSM fallback, and an optional elevation
 GeoTIFF overlay. LiDAR supplies the geometry; footprints guide supported walls.
 
 ## DOWNLOAD
-[ZIP file](https://github.com/pktsnffr/generated_shrinkwrap/archive/refs/tags/0.0.1.zip)
+[ZIP file](https://github.com/pktsnffr/generated_shrinkwrap/archive/refs/tags/0.0.2.zip)
 
 ## Run
 
