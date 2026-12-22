@@ -1,0 +1,122 @@
+{
+  "samples_per_cohort": 512,
+  "seed": 42,
+  "distance_units": "EPSG:3857 XY with assumed metre Z",
+  "before_triangles": 101190,
+  "after_triangles": 242381,
+  "cohorts": {
+    "scene": {
+      "before": {
+        "median_m": 0.39760581040306475,
+        "p95_m": 11.397908164239869,
+        "above_1m": 149
+      },
+      "after": {
+        "median_m": 0.17853955305972719,
+        "p95_m": 2.065959759067802,
+        "above_1m": 94
+      }
+    },
+    "bridge_deck": {
+      "before": {
+        "median_m": 2.533046405038431,
+        "p95_m": 10.294061088860149,
+        "above_1m": 318
+      },
+      "after": {
+        "median_m": 0.008079016436335466,
+        "p95_m": 0.05499729321439689,
+        "above_1m": 0
+      }
+    },
+    "water": {
+      "before": {
+        "median_m": 0.17841634683965069,
+        "p95_m": 5.345464126193588,
+        "above_1m": 177
+      },
+      "after": {
+        "median_m": 0.12186346851067353,
+        "p95_m": 2.365298576531206,
+        "above_1m": 132
+      }
+    },
+    "ground": {
+      "before": {
+        "median_m": 0.3156204903407934,
+        "p95_m": 10.40874700548594,
+        "above_1m": 125
+      },
+      "after": {
+        "median_m": 0.23564121204880728,
+        "p95_m": 2.1615204631258935,
+        "above_1m": 86
+      }
+    },
+    "high_structure": {
+      "before": {
+        "median_m": 1.1651258195333216,
+        "p95_m": 5.9701480683017465,
+        "above_1m": 296
+      },
+      "after": {
+        "median_m": 0.09209181039549405,
+        "p95_m": 0.3457869190803864,
+        "above_1m": 6
+      }
+    }
+  },
+  "bridge_scene_building_roofs": {
+    "returns": 92619,
+    "maximum_top_height_change_m": 0.00033835026011530545,
+    "p95_top_height_change_m": 1.7763568394002505e-15
+  },
+  "under_bridge_crossing_rays": [
+    {
+      "longitudinal_fraction_between_pylons": 0.35,
+      "elevation_m": 10.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.35,
+      "elevation_m": 20.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.35,
+      "elevation_m": 40.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.5,
+      "elevation_m": 10.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.5,
+      "elevation_m": 20.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.5,
+      "elevation_m": 40.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.65,
+      "elevation_m": 10.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.65,
+      "elevation_m": 20.0,
+      "surface_hits": 0
+    },
+    {
+      "longitudinal_fraction_between_pylons": 0.65,
+      "elevation_m": 40.0,
+      "surface_hits": 0
+    }
+  ],
+  "surface_sha256": "09414354fc2a6fc1ed6c7cb3345affc0393e377a12504c98942fa3d5c9f22398"
+}

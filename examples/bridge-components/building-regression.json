@@ -1,0 +1,12 @@
+{
+  "surface/surface.stl": {
+    "before_sha256": "9b9a26cd14751b97a7ac91267dfd385c7e3eb6147edbccbfe7504ae4227bae56",
+    "after_sha256": "9b9a26cd14751b97a7ac91267dfd385c7e3eb6147edbccbfe7504ae4227bae56",
+    "identical": true
+  },
+  "volume/volume.stl": {
+    "before_sha256": "17f31213507c2e8d3e0fee9bac477eec7228446edfeef32b6f240f05555b3bda",
+    "after_sha256": "17f31213507c2e8d3e0fee9bac477eec7228446edfeef32b6f240f05555b3bda",
+    "identical": true
+  }
+}

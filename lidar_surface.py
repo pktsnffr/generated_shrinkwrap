@@ -427,7 +427,7 @@ def _write_preview(path: Path, surface: Surface):
     figure.savefig(path, dpi=140)
 
 
-def _preview_facets(path, bounds):
+def _preview_facets(path, bounds, max_triangles=MAX_PREVIEW_TRIANGLES):
     with path.open("rb") as stream:
         stream.seek(80)
         count_bytes = stream.read(4)
@@ -449,8 +449,8 @@ def _preview_facets(path, bounds):
         selected = facets[mask]
     if len(selected) == 0:
         raise ValueError("The preview bounds contain no complete STL triangles.")
-    if len(selected) > MAX_PREVIEW_TRIANGLES:
-        raise ValueError(f"The preview contains more than {MAX_PREVIEW_TRIANGLES:,} triangles. "
+    if len(selected) > max_triangles:
+        raise ValueError(f"The preview contains more than {max_triangles:,} triangles. "
                          "Use --bounds to select a smaller XY area.")
     vertices = selected["vertices"].astype(np.float64)
     if not np.isfinite(vertices).all():
@@ -510,7 +510,7 @@ def _render_preview(path, triangles):
     figure.savefig(path, dpi=160)
 
 
-def render_stl_preview(input_path: str | Path, output_path: str | Path, *, bounds=None) -> tuple[int, int]:
+def render_stl_preview(input_path: str | Path, output_path: str | Path, *, bounds=None, max_triangles=MAX_PREVIEW_TRIANGLES) -> tuple[int, int]:
     """Render a binary surface STL with an orthographic camera and optional local XY crop."""
     input_path, output_path = Path(input_path), Path(output_path)
     if bounds is not None and (len(bounds) != 4 or not np.isfinite(bounds).all()
@@ -520,7 +520,8 @@ def render_stl_preview(input_path: str | Path, output_path: str | Path, *, bound
         raise ValueError("The preview output must have a .png extension.")
     if output_path.exists() or output_path.is_symlink():
         raise ValueError(f"Output already exists: {output_path}. Choose a different --output.")
-    triangles, total = _preview_facets(input_path, bounds)
+    if not isinstance(max_triangles,int) or not 1<=max_triangles<=1_000_000:raise ValueError('Preview triangle limit must be 1–1,000,000')
+    triangles, total = _preview_facets(input_path, bounds, max_triangles)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output_path.parent) as staging:
         result = Path(staging) / "preview.png"

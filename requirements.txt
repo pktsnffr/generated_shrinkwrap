@@ -9,3 +9,4 @@ scipy>=1.12,<2
 rasterio>=1.4,<2
 shapely>=2,<3
 triangle>=20230923,<20260000
+manifold3d>=3.5,<4

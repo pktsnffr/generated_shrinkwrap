@@ -11,6 +11,8 @@ import lidar_roof_surface as roofs
 def _render_pipeline_surface(output, surface, bounds, *, preview_name='surface-3d.png'):
     stl=output/'surface'/'surface.stl'
     image=output/'surface'/preview_name
+    if surface.get('mesh_type')=='lidar-component-surface' and surface['triangle_count']<=400000:
+        return render_stl_preview(stl,image,bounds=bounds,max_triangles=400000)
     if bounds is not None or surface['triangle_count'] <= MAX_PREVIEW_TRIANGLES:
         return render_stl_preview(stl,image,bounds=bounds)
     # Large adaptive surfaces can exceed the renderer's limit. Select a central
@@ -38,8 +40,9 @@ def _render_pipeline_surface(output, surface, bounds, *, preview_name='surface-3
 
 def run(input_path, output_dir, *, resolution=roofs.DEFAULT_RESOLUTION, clearance=10, osm_xml=None,
         ms_index=None, ms_cache=None, classification_previews=False, render=False,
-        render_bounds=None, difference_map=False, tightness=roofs.DEFAULT_TIGHTNESS, refinement=roofs.DEFAULT_REFINEMENT, terrain=None):
+        render_bounds=None, difference_map=False, tightness=roofs.DEFAULT_TIGHTNESS, refinement=roofs.DEFAULT_REFINEMENT, terrain=None,bridge_options=None):
     roofs.validate_settings(resolution,tightness,refinement)
+    if bridge_options is not None:bridge_options.validate()
     if not np.isfinite(clearance) or clearance<=0:raise ValueError('clearance must be finite and positive')
     output=Path(output_dir)
     if output.exists(): raise ValueError('Choose a new output directory')
@@ -47,7 +50,8 @@ def run(input_path, output_dir, *, resolution=roofs.DEFAULT_RESOLUTION, clearanc
     pre=preprocess(input_path,output/'preprocessed',osm=osm_xml is None,osm_xml=osm_xml,
                    ms_buildings=True,ms_index=ms_index,ms_cache=ms_cache,
                    ms_allow_osm_fallback=True,osm_optional=osm_xml is None,classification_previews=classification_previews)
-    surf=roofs.generate_wall_surface(output/'preprocessed'/'points.npz',output/'surface',resolution=resolution,tightness=tightness,refinement=refinement)
+    extra={} if bridge_options is None else {'bridge_options':bridge_options}
+    surf=roofs.generate_wall_surface(output/'preprocessed'/'points.npz',output/'surface',resolution=resolution,tightness=tightness,refinement=refinement,**extra)
     if terrain is not None:
         from lidar_terrain import preprocess_terrain
         preprocess_terrain(input_path,terrain,output/'terrain')
@@ -65,7 +69,7 @@ def export_surface(output, surface, *, render=False, render_bounds=None, differe
         from lidar_difference import difference_map as compare
         compare(points_path or output/'preprocessed'/'points.npz',output/'surface'/'surface.stl',
                 output/'surface'/'surface_metadata.json',output/'difference')
-        if surface.get('mesh_type')=='lidar-roof-footprint-walls':
+        if surface.get('mesh_type') in ('lidar-roof-footprint-walls','lidar-component-surface'):
             from lidar_validation import regional_report
             regional_report(points_path or output/'preprocessed'/'points.npz',output/'surface'/'surface_metadata.json',
                             output/'difference'/'point-differences.npz',output/'difference'/'regions.json')
@@ -83,8 +87,12 @@ def main():
     p.add_argument('--tightness',type=float,default=roofs.DEFAULT_TIGHTNESS,help='Surface tightness (0–1)')
     p.add_argument('--refinement',type=int,choices=(1,2),default=roofs.DEFAULT_REFINEMENT,help='Grid refinement multiplier')
     p.add_argument('--terrain',help='Collocated elevation TIF')
+    p.add_argument('--no-bridge-components',action='store_true',help='Use the legacy single upper surface for classified bridges')
+    p.add_argument('--bridge-deck-thickness',type=float,default=1.,help='Assumed hidden deck thickness in metres (default: 1)')
+    p.add_argument('--bridge-cable-radius',type=float,default=.20,help='Modeled cable tube radius in metres (default: .20)')
     a=p.parse_args()
-    try: pre,surface,volume=run(a.input,a.output_dir,resolution=a.resolution,clearance=a.clearance,osm_xml=a.osm_xml,ms_index=a.ms_index,ms_cache=a.ms_cache,classification_previews=a.classification_previews,render=a.render or a.render_bounds is not None,render_bounds=a.render_bounds,difference_map=a.difference_map,tightness=a.tightness,refinement=a.refinement,terrain=a.terrain)
+    from lidar_bridge import BridgeOptions
+    try: pre,surface,volume=run(a.input,a.output_dir,resolution=a.resolution,clearance=a.clearance,osm_xml=a.osm_xml,ms_index=a.ms_index,ms_cache=a.ms_cache,classification_previews=a.classification_previews,render=a.render or a.render_bounds is not None,render_bounds=a.render_bounds,difference_map=a.difference_map,tightness=a.tightness,refinement=a.refinement,terrain=a.terrain,bridge_options=BridgeOptions(not a.no_bridge_components,a.bridge_deck_thickness,a.bridge_cable_radius))
     except (ValueError,OSError,EOFError,RuntimeError) as exc:p.exit(1,f'Topo Shrinko: {exc}\n')
     print(f"Wrote surface and volume STLs to {a.output_dir}; {surface.get('footprint_guidance',{}).get('supported_buildings',0)} LiDAR-supported buildings.")
     for warning in pre['warnings']:print(f'Warning: {warning}')
