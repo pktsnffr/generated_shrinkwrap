@@ -1,6 +1,8 @@
 import json,struct,tempfile,unittest
 from pathlib import Path
+from unittest.mock import patch
 import numpy as np
+from shapely.geometry import box
 from lidar_surface import write_stl_facets
 from lidar_validation import TriangleDistance
 
@@ -28,3 +30,18 @@ class SurfaceDistanceTests(unittest.TestCase):
             (root/'difference-metadata.json').write_text(json.dumps({'points_file':str(root/'other.npz')}))
             with self.assertRaisesRegex(ValueError,'ordering'):
                 regional_report(root/'points.npz',root/'surface.json',root/'after.npz',root/'regions.json',root/'before.npz',distance_samples=0)
+
+    def test_regional_cohorts_do_not_depend_on_candidate_building_acceptance(self):
+        from lidar_validation import regional_report
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);points=np.array([[1.,1.,10.],[5.,1.,8.],[11.,1.,12.],[20.,20.,0.]])
+            np.savez(root/'points.npz',points=points,classification_group=[0,0,0,1])
+            np.savez(root/'after.npz',signed_difference=np.zeros(len(points)))
+            (root/'metadata.json').write_text(json.dumps({'crs':'EPSG:3857'}))
+            footprints=[{'id':'a','geometry':box(0,0,4,4)},{'id':'b','geometry':box(10,0,14,4)}]
+            results=[]
+            with patch('lidar_validation.load_footprints',return_value=(footprints,{})):
+                for i,buildings in enumerate(([],[{'id':'a'}])):
+                    meta=root/f'surface-{i}.json';meta.write_text(json.dumps({'footprint_guidance':{'buildings':buildings}}))
+                    results.append(regional_report(root/'points.npz',meta,root/'after.npz',root/f'regions-{i}.json',distance_samples=0)['regions'])
+            self.assertEqual(results[0],results[1])

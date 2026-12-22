@@ -32,7 +32,7 @@ class PipelineTests(unittest.TestCase):
              patch('lidar_difference.difference_map') as compare:
             run('scan.laz',Path(tmp)/'default')
             compare.assert_not_called()
-            self.assertEqual(surface.call_args.kwargs,{'resolution':80,'tightness':.85,'refinement':2})
+            self.assertEqual(surface.call_args.kwargs,{'resolution':100,'tightness':.85,'refinement':2})
             output=Path(tmp)/'with-difference'
             run('scan.laz',output,difference_map=True)
             compare.assert_called_once_with(output/'preprocessed'/'points.npz',

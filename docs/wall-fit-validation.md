@@ -86,6 +86,40 @@ before comparisons and use deterministic sampling for 3D checks.
 record definitions and raw results. The README gallery contains current full
 views, wall-area crops, top views and signed differences for all four settings.
 
+## High-fidelity optimization pass
+
+The selected optimization increases the effective regular grid from 160×160 to
+200×200. Wall acceptance no longer changes as a side effect of that setting:
+the ground-density support ring is fixed at 5 m, the bounded wall search at
+4 m, and wall evidence cells at 1 m. The earlier repaired boundary return stays
+at numerical-zero nearest-triangle distance.
+
+Validation cohorts now use every disjoint source footprint rather than only the
+buildings accepted by a candidate run. This keeps point identities fixed when a
+setting changes building acceptance. Results below use 1,024 deterministic
+samples per exact-distance cohort.
+
+| Measure | Previous default | Optimized default |
+|---|---:|---:|
+| Surface triangles | 202,394 | 230,564 |
+| Scene median exact 3D distance | 0.543 m | 0.355 m |
+| Scene p95 exact 3D distance | 5.257 m | 4.543 m |
+| Exterior-wall median exact 3D distance | 0.554 m | 0.487 m |
+| Exterior-wall p95 exact 3D distance | 2.335 m | 2.299 m |
+| Roof-core p95 exact 3D distance | 0.603 m | 0.577 m |
+| Classified-ground median exact 3D distance | 0.578 m | 0.362 m |
+| Classified-ground p95 exact 3D distance | 5.269 m | 4.702 m |
+| Returns >1 m above top envelope | 115,049 | 117,789 |
+| Returns >1 m below top envelope | 1,799,129 | 1,604,109 |
+
+The higher triangle count and small increase in vertical above-envelope returns
+are explicit tradeoffs. The exact 3D checks improve across scene, wall, roof and
+ground cohorts; a large vertical discrepancy can still be close to a vertical
+wall in 3D. Point-anchor and peak-dilation experiments were rejected because
+their renders introduced spikes or excess overwrap. The selected process keeps
+the existing spike filter and regular surface topology. Full metrics are in
+[regions.json](../examples/optimization-pass/regions.json).
+
 ## Remaining limits
 
 Wall adjustment currently supports bounded outward extensions, not a general

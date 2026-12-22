@@ -23,8 +23,12 @@ def regional_report(points_path,surface_metadata,difference_path,output_path,bas
                 raise ValueError('Baseline point data or ordering differs from current input')
     meta=json.loads(Path(surface_metadata).read_text());source=json.loads((points_path.parent/'metadata.json').read_text());lo,hi=lidar_bounds(p,g)
     loaded=load_footprints(points_path.parent,source.get('crs_wkt') or source['crs'],(*lo,*hi))
-    ids={f['id'] for f in meta['footprint_guidance']['buildings']};geoms=[f['geometry'] for f in (loaded[0] if loaded else []) if f['id'] in ids]
-    tree=STRtree(geoms);coretree=STRtree([geom.buffer(-4) for geom in geoms])
+    # Validation regions must not depend on which buildings a candidate run
+    # accepted.  Use every disjoint source footprint so settings are compared
+    # against identical point cohorts.
+    geoms=[f['geometry'] for f in (loaded[0] if loaded else [])]
+    cores=[core for geom in geoms if not (core:=geom.buffer(-4)).is_empty]
+    tree=STRtree(geoms);coretree=STRtree(cores)
     inside=np.zeros(len(p),bool);core=inside.copy();near=inside.copy()
     for start in range(0,len(p),200000):
         q=shapely.points(p[start:start+200000,0],p[start:start+200000,1])

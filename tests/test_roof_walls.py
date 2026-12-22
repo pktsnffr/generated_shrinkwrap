@@ -1,7 +1,10 @@
 import unittest
 import numpy as np
 from shapely.geometry import box
-from lidar_roof_surface import wall_mesh,clean_field,PointIndex,simplify_components,validate_settings
+from lidar_roof_surface import (wall_mesh,clean_field,PointIndex,
+                                simplify_components,validate_settings,
+                                WALL_SUPPORT_RING_M,WALL_SEARCH_DISTANCE_M,
+                                WALL_EVIDENCE_CELL_M)
 
 class RoofWallTests(unittest.TestCase):
     def cloud(self,roof=True):
@@ -70,3 +73,12 @@ class RoofWallTests(unittest.TestCase):
         near=(v[:,0]>26)&(v[:,0]<27.5)&(v[:,1]>15)&(v[:,1]<21)
         self.assertTrue(near.any());self.assertGreater(v[near,2].max(),1)
         self.assertEqual(stats['merged_collar_vertices'],0)
+
+    def test_wall_evidence_distances_do_not_change_with_grid_resolution(self):
+        p,g=self.cloud();footprint={'id':'ms','source':'microsoft','geometry':box(10,10,25,25)}
+        for resolution in (24,40):
+            with self.subTest(resolution=resolution):
+                *_,stats=wall_mesh(p,g,[footprint],resolution,.85,1)
+                self.assertEqual(stats['wall_support_ring_m'],WALL_SUPPORT_RING_M)
+                self.assertEqual(stats['wall_search_distance_m'],WALL_SEARCH_DISTANCE_M)
+                self.assertEqual(stats['wall_evidence_cell_m'],WALL_EVIDENCE_CELL_M)
