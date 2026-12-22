@@ -13,9 +13,12 @@ from lidar_building_mesh import ground_grid, lidar_bounds, load_footprints
 from lidar_wall_fit import roof_samples,fit_outline,roof_heights
 
 
-DEFAULT_RESOLUTION = 80
+DEFAULT_RESOLUTION = 100
 DEFAULT_TIGHTNESS = 0.85
 DEFAULT_REFINEMENT = 2
+WALL_SUPPORT_RING_M = 5.0
+WALL_SEARCH_DISTANCE_M = 4.0
+WALL_EVIDENCE_CELL_M = 1.0
 
 
 def validate_settings(resolution, tightness, refinement):
@@ -103,7 +106,10 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
         elevated=ids[np.isin(gr[ids],(0,5))&(p[ids,2]>ground(p[ids][:,[1,0]])+2)]
         # A floor shadow is a deficit of classified-ground density compared to
         # a local ring, not an optical shadow inferred from an aerial image.
-        ring=geom.buffer(max(3.,cell)).difference(geom)
+        # Keep feature acceptance in physical units.  Coupling this ring to the
+        # output grid made a resolution change silently accept/reject different
+        # buildings, which invalidated geometry comparisons.
+        ring=geom.buffer(WALL_SUPPORT_RING_M).difference(geom)
         ri=index.within_bounds(ring.bounds);ri=ri[gr[ri]==1]
         ring_count=int(shapely.contains_xy(ring,p[ri,0],p[ri,1]).sum())
         density=ring_count/max(ring.area,1)
@@ -119,7 +125,7 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
     for i,f in enumerate(supported):
         neighbors=[other['geometry'] for j,other in enumerate(supported) if j!=i]
         fitted,fit=fit_outline(f['geometry'],f['samples'],p,gr,index,ground,neighbors,
-                               max_shift=min(5.,cell),spacing=min(1.,cell*.25))
+                               max_shift=WALL_SEARCH_DISTANCE_M,spacing=WALL_EVIDENCE_CELL_M)
         if not domain.contains(fitted):fitted=f['geometry'];fit['attached_returns']=0;fit['fitted_area']=float(fitted.area)
         snapped=shapely.set_precision(fitted,.01)
         if snapped.geom_type=='MultiPolygon':snapped=max(snapped.geoms,key=lambda part:part.intersection(f['geometry']).area)
@@ -216,6 +222,7 @@ def wall_mesh(points, groups, footprints, resolution=DEFAULT_RESOLUTION, tightne
            'buildings':[{'id':f['id'],'source':f['source'],'floor_density_ratio':f['shadow'],'coverage':f['coverage'],'wall_fit':f['wall_fit'],'fitted_outline_xy':json.loads(shapely.to_geojson(f['geometry']))} for f in supported],
            'spike_cells_removed':spikes,'primitive_components':primitives,'merged_collar_vertices':0,'grounded_building_vertices':wall_base_vertices,'adaptive_roof_vertices':adaptive,'unattached_feature_guards':len(guard_nodes),
            'tightness':tightness,'refinement':refinement,'effective_resolution':n,
+           'wall_support_ring_m':WALL_SUPPORT_RING_M,'wall_search_distance_m':WALL_SEARCH_DISTANCE_M,'wall_evidence_cell_m':WALL_EVIDENCE_CELL_M,
            'note':'Regularized approximation: bounded LiDAR-supported outline fitting and smoothing can move surfaces through returns. Inspect signed difference maps.'}
     return np.array(vertices),np.array(faces),perimeter,(x,y,top),stats
 

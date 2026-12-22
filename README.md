@@ -13,7 +13,8 @@ python lidar_pipeline.py scan.laz --terrain terrain.tif --ms-cache building-cach
   --output-dir model --render --difference-map
 ```
 
-Defaults: **resolution 80, tightness 0.85, refinement 2** (a 160×160 base grid),
+Defaults: **resolution 100, tightness 0.85, refinement 2**
+(a 200×200 base grid),
 with 10 m of air above the highest surface. Override `--resolution`, `--tightness`,
 `--refinement`, or `--clearance` as needed. `--render-bounds XMIN YMIN XMAX YMAX`
 selects a preview crop in local STL metres; large previews crop automatically.
@@ -52,6 +53,25 @@ and datums: the supplied scan has no declared elevation unit, so metre values
 are assumed. Detailed formats and legacy commands are in [the reference](docs/reference.md);
 [the wall-fit assessment](docs/wall-fit-validation.md) records current geometry checks.
 The [optimization review](docs/optimization.md) preserves an earlier benchmark.
+
+The current high-fidelity pass raises the effective grid from 160×160 to
+200×200 while keeping wall evidence in fixed physical neighborhoods. On the
+current validation pair, sampled exact 3D scene error improves from 0.543 m to
+0.355 m median and 5.257 m to 4.543 m p95. The STL grows from 202,394 to
+230,564 triangles; returns more than 1 m above the top envelope increase from
+115,049 to 117,789, while returns more than 1 m below it decrease from
+1,799,129 to 1,604,109. See the [optimization details](docs/wall-fit-validation.md#high-fidelity-optimization-pass).
+
+![Optimized 3D surface](examples/optimization-pass/surface-3d.png)
+
+<details>
+<summary>Optimization detail and difference map</summary>
+
+![Optimized detail](examples/optimization-pass/detail.png)
+
+![Optimized point-versus-STL map](examples/optimization-pass/difference-map.png)
+
+</details>
 
 ## USGS data access
 
